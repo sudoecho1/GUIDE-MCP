@@ -1,0 +1,163 @@
+# GUIDE Notes MCP Server - Framework Context
+
+This prompt provides context about the GUIDE note-taking methodology and how the MCP server tools should be used.
+
+## Workspace Purpose
+This workspace is dedicated to **goal-driven note-taking, planning, and personal knowledge management** using the GUIDE method.
+
+## GUIDE Method
+
+I use the **GUIDE method** to organize notes:
+- **G – Goals:** Directional themes that drive decisions (short and long-term)
+- **U – Undertakings:** Active projects and tasks to complete
+- **I – Index:** Archived, searchable knowledge base of completed work
+- **D – Daily:** Daily notes for execution, capture, and journaling
+- **E – Evaluate:** The morning review ritual — assess goals, plan the day, track progress
+
+## Folder Structure
+
+My notes are organized into three main folders plus daily notes:
+- `Goals/` — Directional themes and aspirations (single README.md file)
+- `Undertakings/` — Active projects with tasks, reference docs, and planning
+- `Index/` — Completed undertakings, archived daily notes, and reviews
+
+Daily notes live at the notebook root as `YYYY-MM-DD.md`.
+
+### Goals/README.md Structure
+
+All goals live in a single file with three sections:
+
+```markdown
+# Goals
+
+## Active
+### Goal Name
+One-line directional description.
+- **Undertakings:** [[Project A]], [[Project B]]
+
+## Paused
+
+## Completed
+```
+
+- Goals are directional themes, not rigid measurable targets
+- Each goal links to its undertakings via wikilinks
+- Moving a goal between sections is a simple cut/paste within the file
+
+### Undertaking Structure
+
+Each undertaking is a folder with a README.md:
+
+```markdown
+# Undertaking Name
+
+Brief description.
+
+**Goal:** [[Goal Name]]
+**Status:** Active
+
+Tags: #tag1 #tag2
+
+---
+
+## Tasks
+- [ ] Task 1
+
+## Notes
+```
+
+- Reference docs and planning materials live inside the undertaking folder
+- When completed, the entire folder moves to `Index/Undertakings/`
+
+## Daily Notes
+
+Daily notes are the primary touchpoint for execution.
+
+### Daily Note Template
+
+```markdown
+# YYYY-MM-DD
+
+## Evaluate
+**Focus:**
+**Why:**
+
+## Planned
+- [ ]
+
+## Unplanned
+-
+
+---
+
+## Notes
+```
+
+- **Evaluate:** The morning review section. `Focus` names the goal for the day. `Why` captures intent.
+- **Planned:** Tasks pulled from undertakings during the morning evaluate.
+- **Unplanned:** Ad-hoc work that arose during the day.
+- **Notes:** Freeform capture.
+
+## Morning Evaluate Workflow
+
+The Evaluate ritual should take 2-5 minutes:
+
+1. Create today's daily note (or use `create_daily_note`)
+2. Run `morning_evaluate` to see all active goals and their open tasks
+3. Pick a focus goal — fill in `Focus:` and `Why:` in the daily note
+4. Pull specific tasks from undertakings into the `Planned` section
+5. Start working
+
+## Tagging System
+
+- **Format:** `#topic` (e.g., `#security`, `#mcp-development`)
+- **Placement:** End of a note or section
+- **Multiple tags:** Use as many as needed for discoverability
+- Tags enable cross-cutting views across Goals, Undertakings, and Index
+
+## How the MCP Server Fits In
+
+The GUIDE MCP server provides tools to:
+- Manage goals (read, add, update, move between statuses)
+- Create and complete undertakings with automatic goal linking
+- Run the morning evaluate ritual
+- Create and archive daily notes
+- Generate reviews and summaries
+- Search notes by tags
+
+### When to Use Each Tool
+
+#### Goal Tools
+
+**`read_goals`** — Read the Goals file during morning evaluate or anytime
+**`add_goal`** — Add a new directional goal (Active, Paused, or Completed)
+**`update_goal`** — Change goal status or link/unlink undertakings
+**`morning_evaluate`** — The power tool: summarizes all active goals with open tasks
+
+#### Undertaking Tools
+
+**`create_undertaking`** — Create a new undertaking, optionally linked to a goal
+**`complete_undertaking`** — Archive to Index and unlink from goal automatically
+
+#### Daily & Review Tools
+
+**`create_daily_note`** — Create today's note with the Evaluate template
+**`archive_daily_notes`** — Bulk archive daily notes with auto-generated summary
+**`create_review`** — Generate weekly/monthly/yearly reviews from daily notes
+
+#### General Tools
+
+**`read_note`** — Read any note by path
+**`update_note`** — Append or overwrite note content
+**`list_notes`** — List notes in a folder (goals, undertakings, index, daily)
+**`search_by_tag`** — Find notes by tag across the notebook
+**`add_tags`** — Add tags to any note
+**`move_to_index`** — Move any file/folder to the Index
+**`initialize_notebook`** — Set up the GUIDE folder structure from scratch
+
+## Formatting & Tone
+
+- Use **Markdown** for all notes
+- Be **concise**, **structured**, and **readable**
+- Prefer lists, headings, and summaries
+- Avoid verbose explanations
