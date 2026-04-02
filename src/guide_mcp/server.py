@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """MCP server for the GUIDE (Goals, Undertakings, Index, Daily, Evaluate) notebook system."""
 
+import json
 import os
 import re
+import shutil
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from fastmcp import FastMCP
@@ -352,22 +355,40 @@ def initialize_notebook(llm: str = "claude") -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
     Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/ and writes
-    the appropriate LLM instruction file for workflow guidance.
+    the appropriate LLM instruction file and MCP server config.
 
     Args:
         llm: Which LLM/IDE to configure — claude, copilot, cursor, or windsurf (default: claude)
     """
     # LLM instruction file paths
-    llm_targets = {
-        "claude": "CLAUDE.md",
-        "copilot": ".github/copilot-instructions.md",
-        "cursor": ".cursorrules",
-        "windsurf": ".windsurfrules",
+    llm_configs = {
+        "claude": {
+            "instructions": "CLAUDE.md",
+            "mcp_path": ".mcp.json",
+            "mcp_key": "mcpServers",
+        },
+        "copilot": {
+            "instructions": ".github/copilot-instructions.md",
+            "mcp_path": ".vscode/mcp.json",
+            "mcp_key": "servers",
+        },
+        "cursor": {
+            "instructions": ".cursorrules",
+            "mcp_path": ".cursor/mcp.json",
+            "mcp_key": "mcpServers",
+        },
+        "windsurf": {
+            "instructions": ".windsurfrules",
+            "mcp_path": ".windsurf/mcp.json",
+            "mcp_key": "mcpServers",
+        },
     }
 
     llm = llm.lower()
-    if llm not in llm_targets:
-        return f"Unknown LLM '{llm}'. Supported: {', '.join(llm_targets.keys())}"
+    if llm not in llm_configs:
+        return f"Unknown LLM '{llm}'. Supported: {', '.join(llm_configs.keys())}"
+
+    config = llm_configs[llm]
 
     for folder_name in GUIDE_FOLDERS.values():
         (NOTEBOOK_PATH / folder_name).mkdir(parents=True, exist_ok=True)
@@ -381,13 +402,40 @@ def initialize_notebook(llm: str = "claude") -> str:
         _write_note(_goals_path(), "# Goals\n\n## Active\n\n## Paused\n\n## Completed\n")
 
     # Write LLM instruction file
-    target_path = llm_targets[llm]
-    full_path = NOTEBOOK_PATH / target_path
-    if not full_path.exists():
-        full_path.parent.mkdir(parents=True, exist_ok=True)
-        full_path.write_text(CLAUDE_MD_TEMPLATE, encoding="utf-8")
+    instructions_path = NOTEBOOK_PATH / config["instructions"]
+    if not instructions_path.exists():
+        instructions_path.parent.mkdir(parents=True, exist_ok=True)
+        instructions_path.write_text(CLAUDE_MD_TEMPLATE, encoding="utf-8")
 
-    return f"Initialized GUIDE notebook: Goals/, Undertakings/, Index/, Daily/, Evaluate/, {target_path}"
+    # Write MCP server config
+    # Detect the guide-mcp executable path from the running process
+    guide_mcp_bin = shutil.which("guide-mcp")
+    if not guide_mcp_bin:
+        # Fallback: derive from this file's location (installed in same venv)
+        venv_bin = Path(sys.executable).parent
+        guide_mcp_bin = str(venv_bin / "guide-mcp")
+
+    mcp_config_path = NOTEBOOK_PATH / config["mcp_path"]
+    if not mcp_config_path.exists():
+        mcp_data = {
+            config["mcp_key"]: {
+                "guide-notes": {
+                    "type": "stdio",
+                    "command": guide_mcp_bin,
+                    "env": {
+                        "GUIDE_NOTEBOOK_PATH": str(NOTEBOOK_PATH)
+                    }
+                }
+            }
+        }
+        mcp_config_path.parent.mkdir(parents=True, exist_ok=True)
+        mcp_config_path.write_text(json.dumps(mcp_data, indent=2) + "\n", encoding="utf-8")
+
+    created = [
+        "Goals/", "Undertakings/", "Index/", "Daily/", "Evaluate/",
+        config["instructions"], config["mcp_path"],
+    ]
+    return f"Initialized GUIDE notebook:\n" + "\n".join(f"  - {f}" for f in created)
 
 
 @mcp.tool()
