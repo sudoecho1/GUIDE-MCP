@@ -672,7 +672,18 @@ def complete_undertaking(name: str) -> str:
     except FileNotFoundError:
         pass
 
-    return f"Completed '{name}': moved to {dest} and unlinked from goals."
+    # Auto-index the archived undertaking
+    indexed = 0
+    try:
+        from guide_mcp.rag import index_directory
+        _, indexed = index_directory(NOTEBOOK_PATH, dest)
+    except Exception:
+        pass
+
+    msg = f"Completed '{name}': moved to {dest} and unlinked from goals."
+    if indexed:
+        msg += f" Indexed {indexed} chunks into RAG."
+    return msg
 
 
 @mcp.tool()
@@ -816,7 +827,18 @@ def archive_daily_notes(from_date: str, to_date: str) -> str:
     readme += summary
     _write_note(f"{archive_base}/README.md", readme)
 
-    return f"Archived {len(notes)} daily notes to {archive_base}"
+    # Auto-index the archived daily notes
+    indexed = 0
+    try:
+        from guide_mcp.rag import index_directory
+        _, indexed = index_directory(NOTEBOOK_PATH, archive_base)
+    except Exception:
+        pass
+
+    msg = f"Archived {len(notes)} daily notes to {archive_base}"
+    if indexed:
+        msg += f". Indexed {indexed} chunks into RAG."
+    return msg
 
 
 @mcp.tool()
@@ -1135,6 +1157,74 @@ def monthly_evaluation(year: int, month: int) -> str:
     _write_note(path, out)
 
     return f"Created monthly evaluation: {path}\n\n{out}"
+
+
+@mcp.tool()
+def reindex_archive() -> str:
+    """Rebuild the RAG index by scanning all files in Index/.
+
+    Use this after migrating content into Index/ or if the index seems stale.
+    The first run will download the embedding model (~80MB) which may take a moment.
+    """
+    from guide_mcp.rag import index_directory
+
+    files, chunks = index_directory(NOTEBOOK_PATH, GUIDE_FOLDERS["index"])
+    return f"Indexed {files} files ({chunks} chunks) from {GUIDE_FOLDERS['index']}/"
+
+
+@mcp.tool()
+def search_index(query: str, n_results: int = 5) -> str:
+    """Search the Index/ archive using natural language.
+
+    Finds relevant content from completed undertakings, archived daily notes,
+    and reviews using semantic similarity.
+
+    Args:
+        query: Natural language search query (e.g., "S3 bucket setup", "fuzzing harness")
+        n_results: Number of results to return (default: 5)
+    """
+    from guide_mcp.rag import search, get_stats
+
+    stats = get_stats(NOTEBOOK_PATH)
+    if stats["total_chunks"] == 0:
+        return "The RAG index is empty. Run `reindex_archive` first to index the Index/ folder."
+
+    results = search(NOTEBOOK_PATH, query, n_results=n_results)
+
+    if not results:
+        return f"No results found for: {query}"
+
+    out = f"## Search Results for: {query}\n\n"
+    for i, r in enumerate(results, 1):
+        # Lower distance = better match. Show as relevance percentage.
+        relevance = max(0, (2 - r['distance']) / 2 * 100)
+        out += f"### {i}. {r['source']} (relevance: {relevance:.0f}%)\n\n"
+        # Truncate long chunks for readability
+        chunk = r["chunk"]
+        if len(chunk) > 500:
+            chunk = chunk[:500] + "..."
+        out += f"{chunk}\n\n"
+
+    out += f"---\n*Index: {stats['total_files']} files, {stats['total_chunks']} chunks*\n"
+    return out
+
+
+@mcp.tool()
+def index_stats() -> str:
+    """Show statistics about the RAG index."""
+    from guide_mcp.rag import get_stats
+
+    stats = get_stats(NOTEBOOK_PATH)
+    if stats["total_chunks"] == 0:
+        return "The RAG index is empty. Run `reindex_archive` to build it."
+
+    out = f"## RAG Index Stats\n\n"
+    out += f"- **Files indexed:** {stats['total_files']}\n"
+    out += f"- **Total chunks:** {stats['total_chunks']}\n\n"
+    out += f"### Indexed Files\n\n"
+    for source in stats["sources"]:
+        out += f"- {source}\n"
+    return out
 
 
 def main():
