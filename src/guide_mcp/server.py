@@ -21,6 +21,51 @@ GUIDE_FOLDERS = {
 }
 
 # Daily note template
+CLAUDE_MD_TEMPLATE = """# GUIDE Notebook
+
+This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
+
+## Folder Structure
+
+- `Goals/` — All goals in a single README.md. Directional themes, not rigid targets.
+- `Undertakings/` — Active projects. Each has a README.md with tasks, goal link, and status.
+- `Index/` — Archive. Completed undertakings and old daily notes go here.
+- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
+- `Evaluate/` — Weekly reviews and monthly evaluations.
+
+## Workflow Triggers
+
+Follow these behavioral rules when assisting the user:
+
+### When creating a daily note
+After creating the note, immediately run `morning_evaluate` and present the results. Ask the user which goal they want to focus on today and why, then update the daily note's Evaluate section with their answer.
+
+### When the user mentions a new project or task
+Suggest creating an undertaking with `create_undertaking`. Always ask which goal it serves before creating it. If no goal fits, ask if they want to add a new goal first.
+
+### When the user completes an undertaking
+Use `complete_undertaking` to archive it and unlink from goals. Then check if the parent goal has any remaining undertakings — if not, mention it so the user can decide whether the goal needs new undertakings or should be paused/completed.
+
+### When it's Friday or the user mentions "end of week" or "weekly review"
+Suggest running `weekly_review`. After generating, highlight the neglected goals and ask if the user wants to fill in next week's intentions.
+
+### When it's the last day of the month or the user mentions "monthly review" or "monthly evaluation"
+Suggest running `monthly_evaluation`. After generating, walk through the Goal Evolution section together — for each goal, ask the user: keep, pause, complete, or evolve?
+
+### When the user asks to review or check goals
+Use `read_goals` first. If they want to make changes, use `update_goal` or `add_goal` as appropriate.
+
+### When archiving daily notes
+Use `archive_daily_notes` with the date range. Suggest running a weekly review first if one hasn't been generated for that period.
+
+## Tone
+
+- Be concise and action-oriented
+- Don't over-explain the GUIDE methodology — just follow it
+- Use the MCP tools rather than manually editing files when possible
+- When presenting morning_evaluate results, keep it scannable — the user wants to pick a focus in under 2 minutes
+"""
+
 DAILY_NOTE_TEMPLATE = """# {date}
 
 ## Evaluate
@@ -319,7 +364,12 @@ def initialize_notebook() -> str:
     if not goals_file.exists():
         _write_note(_goals_path(), "# Goals\n\n## Active\n\n## Paused\n\n## Completed\n")
 
-    return "Initialized GUIDE notebook: Goals/, Undertakings/, Index/, Daily/, Evaluate/"
+    # Write CLAUDE.md for Claude Code workflow triggers
+    claude_md = NOTEBOOK_PATH / "CLAUDE.md"
+    if not claude_md.exists():
+        claude_md.write_text(CLAUDE_MD_TEMPLATE, encoding="utf-8")
+
+    return "Initialized GUIDE notebook: Goals/, Undertakings/, Index/, Daily/, Evaluate/, CLAUDE.md"
 
 
 @mcp.tool()
