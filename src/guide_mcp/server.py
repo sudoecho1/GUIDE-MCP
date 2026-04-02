@@ -348,11 +348,27 @@ def generate_period_summary(from_date: str, to_date: str, period_name: str) -> s
 
 
 @mcp.tool()
-def initialize_notebook() -> str:
+def initialize_notebook(llm: str = "claude") -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
-    Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/.
+    Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/ and writes
+    the appropriate LLM instruction file for workflow guidance.
+
+    Args:
+        llm: Which LLM/IDE to configure — claude, copilot, cursor, or windsurf (default: claude)
     """
+    # LLM instruction file paths
+    llm_targets = {
+        "claude": "CLAUDE.md",
+        "copilot": ".github/copilot-instructions.md",
+        "cursor": ".cursorrules",
+        "windsurf": ".windsurfrules",
+    }
+
+    llm = llm.lower()
+    if llm not in llm_targets:
+        return f"Unknown LLM '{llm}'. Supported: {', '.join(llm_targets.keys())}"
+
     for folder_name in GUIDE_FOLDERS.values():
         (NOTEBOOK_PATH / folder_name).mkdir(parents=True, exist_ok=True)
 
@@ -364,12 +380,14 @@ def initialize_notebook() -> str:
     if not goals_file.exists():
         _write_note(_goals_path(), "# Goals\n\n## Active\n\n## Paused\n\n## Completed\n")
 
-    # Write CLAUDE.md for Claude Code workflow triggers
-    claude_md = NOTEBOOK_PATH / "CLAUDE.md"
-    if not claude_md.exists():
-        claude_md.write_text(CLAUDE_MD_TEMPLATE, encoding="utf-8")
+    # Write LLM instruction file
+    target_path = llm_targets[llm]
+    full_path = NOTEBOOK_PATH / target_path
+    if not full_path.exists():
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path.write_text(CLAUDE_MD_TEMPLATE, encoding="utf-8")
 
-    return "Initialized GUIDE notebook: Goals/, Undertakings/, Index/, Daily/, Evaluate/, CLAUDE.md"
+    return f"Initialized GUIDE notebook: Goals/, Undertakings/, Index/, Daily/, Evaluate/, {target_path}"
 
 
 @mcp.tool()
