@@ -98,15 +98,47 @@ Daily notes are the primary touchpoint for execution.
 - **Unplanned:** Ad-hoc work that arose during the day.
 - **Notes:** Freeform capture.
 
-## Morning Evaluate Workflow
+## Evaluation Cadences
 
-The Evaluate ritual should take 2-5 minutes:
+The GUIDE system operates at three cadences — daily, weekly, and monthly — each at a different depth.
 
-1. Create today's daily note (or use `create_daily_note`)
+### Daily Evaluate (2-5 min) — Tactical
+
+1. Create today's daily note (`create_daily_note`)
 2. Run `morning_evaluate` to see all active goals and their open tasks
 3. Pick a focus goal — fill in `Focus:` and `Why:` in the daily note
 4. Pull specific tasks from undertakings into the `Planned` section
 5. Start working
+
+### Weekly Review (15-20 min) — Operational
+
+Run `weekly_review` at the end of each week (Friday or Sunday). This generates a goal-aware review that shows:
+- **Goal coverage** — which goals received focus and how many days
+- **Neglected goals** — active goals that got zero attention
+- **Accomplishments** — all completed tasks from the week
+- **Carry-over** — incomplete tasks to consider for next week
+- **Next week's intentions** — blank section to fill in with primary goal focus and key tasks
+
+Saved to `Evaluate/Weekly/`. After reviewing, optionally archive the week's daily notes.
+
+### Monthly Evaluation (30-60 min) — Strategic
+
+Run `monthly_evaluation` at month-end. This aggregates daily data and weekly reviews to surface goal health:
+- **Goal health dashboard** — focus days, completion rate, and health rating per goal
+- **Neglected goals** — prompts to recommit, pause, or remove
+- **Strong goals** — goals with consistent attention
+- **Goal evolution** — review each goal and decide: keep, pause, complete, or evolve
+- **New goals** — space to add emerging goals
+
+Saved to `Evaluate/Monthly/`. This is where goals get added, paused, completed, or reprioritized.
+
+### The Flow
+
+```
+Mon-Fri:    Daily Evaluate  → create note → pick goal → work
+End of week: Weekly Review   → summarize → score goals → set next week's intent
+Month-end:   Monthly Eval   → review weeks → evolve goals → reprioritize
+```
 
 ## Tagging System
 
@@ -132,18 +164,23 @@ The GUIDE MCP server provides tools to:
 **`read_goals`** — Read the Goals file during morning evaluate or anytime
 **`add_goal`** — Add a new directional goal (Active, Paused, or Completed)
 **`update_goal`** — Change goal status or link/unlink undertakings
-**`morning_evaluate`** — The power tool: summarizes all active goals with open tasks
 
 #### Undertaking Tools
 
 **`create_undertaking`** — Create a new undertaking, optionally linked to a goal
 **`complete_undertaking`** — Archive to Index and unlink from goal automatically
 
-#### Daily & Review Tools
+#### Evaluation & Review Tools
+
+**`morning_evaluate`** — The power tool: summarizes all active goals with open tasks
+**`weekly_review`** — Goal-aware weekly review with coverage scoring and carry-over
+**`monthly_evaluation`** — Monthly goal health dashboard with evolution prompts
+**`create_review`** — Generate a basic review for any custom date range
+
+#### Daily & Archive Tools
 
 **`create_daily_note`** — Create today's note with the Evaluate template
 **`archive_daily_notes`** — Bulk archive daily notes with auto-generated summary
-**`create_review`** — Generate weekly/monthly/yearly reviews from daily notes
 
 #### General Tools
 

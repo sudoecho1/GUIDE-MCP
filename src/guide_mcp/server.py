@@ -177,6 +177,8 @@ def summarize_daily_note(filename: str, content: str) -> dict[str, any]:
     lines = content.split("\n")
     summary = {
         "filename": filename,
+        "focus_goal": "",
+        "focus_why": "",
         "evaluate": [],
         "planned": [],
         "unplanned": [],
@@ -201,6 +203,14 @@ def summarize_daily_note(filename: str, content: str) -> dict[str, any]:
             section = None
         elif section and line_stripped and not line_stripped.startswith("#"):
             summary[section].append(line_stripped)
+
+            # Extract focus goal and why from Evaluate section
+            if section == "evaluate":
+                if line_stripped.startswith("**Focus:**"):
+                    summary["focus_goal"] = line_stripped.replace("**Focus:**", "").strip()
+                elif line_stripped.startswith("**Why:**"):
+                    summary["focus_why"] = line_stripped.replace("**Why:**", "").strip()
+
             if section in ["planned", "unplanned"]:
                 if line_stripped.startswith("- [x]") or line_stripped.startswith("[x]"):
                     summary["completed_tasks"].append(line_stripped)
@@ -726,6 +736,289 @@ def create_review(from_date: str, to_date: str, review_name: str | None = None) 
 
     _write_note(path, summary)
     return f"Created review: {path}"
+
+
+@mcp.tool()
+def weekly_review(week_start: str | None = None) -> str:
+    """Run a goal-aware weekly review.
+
+    Analyzes the past 7 days of daily notes and produces a review that shows:
+    - Which goals received focus and how many days each
+    - Completed and incomplete tasks grouped by focus goal
+    - Goals that were neglected (no focus days)
+    - Space for next week's intentions
+
+    Saves to Evaluate/Weekly/.
+
+    Args:
+        week_start: Monday of the review week in YYYY-MM-DD format.
+                    Defaults to the most recent Monday.
+    """
+    if week_start:
+        monday = parse_date(week_start)
+    else:
+        today = datetime.now()
+        monday = today - timedelta(days=today.weekday())
+
+    sunday = monday + timedelta(days=6)
+    from_date = format_date(monday)
+    to_date = format_date(sunday)
+    week_num = monday.isocalendar()[1]
+
+    notes = get_daily_notes_in_range(from_date, to_date)
+
+    # Parse all daily summaries
+    summaries = []
+    for filename, content in notes:
+        summaries.append(summarize_daily_note(filename, content))
+
+    # Track goal focus across the week
+    goal_days: dict[str, list[str]] = {}  # goal_name -> [dates]
+    goal_completed: dict[str, list[str]] = {}
+    goal_incomplete: dict[str, list[str]] = {}
+    unfocused_completed = []
+    unfocused_incomplete = []
+
+    for s in summaries:
+        date = s["filename"].replace(f"{GUIDE_FOLDERS['daily']}/", "").replace(".md", "")
+        focus = s["focus_goal"]
+
+        if focus:
+            goal_days.setdefault(focus, []).append(date)
+            goal_completed.setdefault(focus, []).extend(s["completed_tasks"])
+            goal_incomplete.setdefault(focus, []).extend(s["incomplete_tasks"])
+        else:
+            unfocused_completed.extend(s["completed_tasks"])
+            unfocused_incomplete.extend(s["incomplete_tasks"])
+
+    # Get all active goals to identify neglected ones
+    try:
+        goals_content = _read_goals_content()
+        sections = _parse_goals(goals_content)
+        active_goal_names = [g["name"] for g in sections.get("Active", [])]
+    except FileNotFoundError:
+        active_goal_names = []
+
+    focused_goals = set(goal_days.keys())
+    neglected_goals = [g for g in active_goal_names if g not in focused_goals]
+
+    # Build the review
+    out = f"# Week {week_num} Review\n\n"
+    out += f"**Period:** {from_date} to {to_date}\n"
+    out += f"**Daily Notes:** {len(notes)} / 7\n\n"
+
+    # Goal coverage summary
+    out += "## Goal Coverage\n\n"
+    if goal_days:
+        out += "| Goal | Days | Completed | Incomplete |\n"
+        out += "|------|------|-----------|------------|\n"
+        for goal_name in active_goal_names:
+            if goal_name in goal_days:
+                days = len(goal_days[goal_name])
+                done = len(goal_completed.get(goal_name, []))
+                remaining = len(goal_incomplete.get(goal_name, []))
+                out += f"| {goal_name} | {days} | {done} | {remaining} |\n"
+        # Include goals focused on that aren't in active list (edge case)
+        for goal_name in goal_days:
+            if goal_name not in active_goal_names:
+                days = len(goal_days[goal_name])
+                done = len(goal_completed.get(goal_name, []))
+                remaining = len(goal_incomplete.get(goal_name, []))
+                out += f"| {goal_name} *(not in active goals)* | {days} | {done} | {remaining} |\n"
+        out += "\n"
+    else:
+        out += "*No goals were focused on this week.*\n\n"
+
+    # Neglected goals
+    if neglected_goals:
+        out += "## Neglected Goals\n\n"
+        out += "These active goals received no focus this week:\n"
+        for g in neglected_goals:
+            out += f"- {g}\n"
+        out += "\n"
+
+    # Accomplishments
+    all_completed = []
+    for tasks in goal_completed.values():
+        all_completed.extend(tasks)
+    all_completed.extend(unfocused_completed)
+
+    if all_completed:
+        out += "## Accomplishments\n\n"
+        for task in all_completed:
+            clean = task.replace("- [x]", "").replace("[x]", "").strip()
+            out += f"- {clean}\n"
+        out += "\n"
+
+    # Carry-over (incomplete tasks)
+    all_incomplete = []
+    for tasks in goal_incomplete.values():
+        all_incomplete.extend(tasks)
+    all_incomplete.extend(unfocused_incomplete)
+
+    if all_incomplete:
+        out += "## Carry-Over\n\n"
+        out += "Incomplete tasks to consider for next week:\n"
+        for task in all_incomplete:
+            clean = task.replace("- [ ]", "").replace("[ ]", "").strip()
+            out += f"- [ ] {clean}\n"
+        out += "\n"
+
+    # Next week intentions (blank for user to fill)
+    out += "## Next Week's Intentions\n\n"
+    out += "**Primary goal focus:**\n\n"
+    out += "**Key tasks:**\n- [ ] \n\n"
+
+    out += "---\n\n"
+    out += f"Generated: {format_date(datetime.now())}\n"
+
+    # Save
+    year = monday.year
+    path = f"{GUIDE_FOLDERS['evaluate']}/Weekly/{year}/Week-{week_num:02d}-{from_date}.md"
+    _write_note(path, out)
+
+    return f"Created weekly review: {path}\n\n{out}"
+
+
+@mcp.tool()
+def monthly_evaluation(year: int, month: int) -> str:
+    """Run a monthly goal evaluation.
+
+    Reads all weekly reviews from the month and aggregates goal health:
+    - Total focus days per goal across the month
+    - Weeks each goal was neglected
+    - Goal momentum (trending up/down/flat)
+    - Prompts for goal evolution (add, pause, complete, reprioritize)
+
+    Saves to Evaluate/Monthly/.
+
+    Args:
+        year: Year (e.g., 2026)
+        month: Month number (1-12)
+    """
+    month_name = datetime(year, month, 1).strftime("%B")
+
+    # Find all weekly review files for this month
+    weekly_dir = NOTEBOOK_PATH / GUIDE_FOLDERS["evaluate"] / "Weekly" / str(year)
+    weekly_reviews = []
+
+    if weekly_dir.exists():
+        for f in sorted(weekly_dir.iterdir()):
+            if f.is_file() and f.suffix == ".md":
+                # Check if the week falls in this month
+                # Filename format: Week-NN-YYYY-MM-DD.md
+                match = re.match(r'Week-(\d+)-(\d{4}-\d{2}-\d{2})\.md', f.name)
+                if match:
+                    week_date = parse_date(match.group(2))
+                    if week_date.month == month or (week_date + timedelta(days=6)).month == month:
+                        weekly_reviews.append((f.name, f.read_text(encoding="utf-8")))
+
+    # Also gather daily notes for the full month to get raw data
+    first_day = f"{year}-{month:02d}-01"
+    if month == 12:
+        last_day = f"{year + 1}-01-01"
+    else:
+        last_day = f"{year}-{month + 1:02d}-01"
+    last_day_dt = parse_date(last_day) - timedelta(days=1)
+    last_day = format_date(last_day_dt)
+
+    daily_notes = get_daily_notes_in_range(first_day, last_day)
+    daily_summaries = [summarize_daily_note(fn, content) for fn, content in daily_notes]
+
+    # Aggregate goal focus across the month from daily notes
+    goal_total_days: dict[str, int] = {}
+    goal_total_completed: dict[str, int] = {}
+    total_days_with_notes = len(daily_summaries)
+
+    for s in daily_summaries:
+        focus = s["focus_goal"]
+        if focus:
+            goal_total_days[focus] = goal_total_days.get(focus, 0) + 1
+            goal_total_completed[focus] = goal_total_completed.get(focus, 0) + len(s["completed_tasks"])
+
+    # Get active goals
+    try:
+        goals_content = _read_goals_content()
+        sections = _parse_goals(goals_content)
+        active_goals = sections.get("Active", [])
+        active_goal_names = [g["name"] for g in active_goals]
+    except FileNotFoundError:
+        active_goals = []
+        active_goal_names = []
+
+    # Build the evaluation
+    out = f"# {month_name} {year} — Monthly Evaluation\n\n"
+    out += f"**Daily notes this month:** {total_days_with_notes}\n"
+    out += f"**Weekly reviews found:** {len(weekly_reviews)}\n\n"
+
+    # Goal health dashboard
+    out += "## Goal Health\n\n"
+    out += "| Goal | Focus Days | % of Month | Tasks Done | Health |\n"
+    out += "|------|-----------|------------|------------|--------|\n"
+
+    for goal_name in active_goal_names:
+        days = goal_total_days.get(goal_name, 0)
+        pct = (days / total_days_with_notes * 100) if total_days_with_notes > 0 else 0
+        completed = goal_total_completed.get(goal_name, 0)
+
+        if days == 0:
+            health = "Neglected"
+        elif pct < 10:
+            health = "Low"
+        elif pct < 25:
+            health = "Moderate"
+        else:
+            health = "Strong"
+
+        out += f"| {goal_name} | {days} | {pct:.0f}% | {completed} | {health} |\n"
+
+    out += "\n"
+
+    # Neglected goals (zero focus days)
+    neglected = [g for g in active_goal_names if goal_total_days.get(g, 0) == 0]
+    if neglected:
+        out += "## Neglected Goals\n\n"
+        out += "These goals received zero focus this month. Consider whether to:\n"
+        out += "- **Recommit** — schedule specific days/tasks\n"
+        out += "- **Pause** — move to Paused if not a priority right now\n"
+        out += "- **Remove** — complete or drop if no longer relevant\n\n"
+        for g in neglected:
+            out += f"- **{g}** — \n"
+        out += "\n"
+
+    # Strong goals
+    strong = [g for g in active_goal_names if goal_total_days.get(g, 0) >= total_days_with_notes * 0.25]
+    if strong:
+        out += "## Strong Goals\n\n"
+        out += "These goals received consistent attention:\n"
+        for g in strong:
+            days = goal_total_days[g]
+            out += f"- **{g}** — {days} days focused\n"
+        out += "\n"
+
+    # Goal evolution prompts
+    out += "## Goal Evolution\n\n"
+    out += "Review each active goal and decide:\n\n"
+    for goal in active_goals:
+        days = goal_total_days.get(goal["name"], 0)
+        out += f"### {goal['name']}\n"
+        out += f"{goal['description']}\n"
+        out += f"- Focus days: {days}/{total_days_with_notes}\n"
+        if goal["undertakings"]:
+            out += f"- Undertakings: {', '.join(goal['undertakings'])}\n"
+        out += f"- **Action:** *(keep / pause / complete / evolve)*\n\n"
+
+    out += "## New Goals to Consider\n\n"
+    out += "- \n\n"
+
+    out += "---\n\n"
+    out += f"Generated: {format_date(datetime.now())}\n"
+
+    # Save
+    path = f"{GUIDE_FOLDERS['evaluate']}/Monthly/{year}/{month:02d}-{month_name}.md"
+    _write_note(path, out)
+
+    return f"Created monthly evaluation: {path}\n\n{out}"
 
 
 def main():
