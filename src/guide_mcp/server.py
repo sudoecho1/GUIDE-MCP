@@ -351,14 +351,14 @@ def generate_period_summary(from_date: str, to_date: str, period_name: str) -> s
 
 
 @mcp.tool()
-def initialize_notebook(llm: str = "claude") -> str:
+def initialize_notebook(editor: str = "claude") -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
     Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/ and writes
     the appropriate LLM instruction file and MCP server config.
 
     Args:
-        llm: Which LLM/IDE to configure — claude, copilot, cursor, or windsurf (default: claude)
+        editor: Which editor to configure — claude, copilot, cursor, or windsurf (default: claude)
     """
     # LLM instruction file paths
     llm_configs = {
@@ -384,11 +384,11 @@ def initialize_notebook(llm: str = "claude") -> str:
         },
     }
 
-    llm = llm.lower()
-    if llm not in llm_configs:
-        return f"Unknown LLM '{llm}'. Supported: {', '.join(llm_configs.keys())}"
+    editor = editor.lower()
+    if editor not in llm_configs:
+        return f"Unknown editor '{editor}'. Supported: {', '.join(llm_configs.keys())}"
 
-    config = llm_configs[llm]
+    config = llm_configs[editor]
 
     for folder_name in GUIDE_FOLDERS.values():
         (NOTEBOOK_PATH / folder_name).mkdir(parents=True, exist_ok=True)
