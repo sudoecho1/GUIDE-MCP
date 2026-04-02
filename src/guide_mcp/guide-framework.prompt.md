@@ -16,12 +16,12 @@ I use the **GUIDE method** to organize notes:
 
 ## Folder Structure
 
-My notes are organized into three main folders plus daily notes:
-- `Goals/` — Directional themes and aspirations (single README.md file)
-- `Undertakings/` — Active projects with tasks, reference docs, and planning
-- `Index/` — Completed undertakings, archived daily notes, and reviews
-
-Daily notes live at the notebook root as `YYYY-MM-DD.md`.
+Each letter in GUIDE maps to a top-level folder:
+- `Goals/` — **G** — Directional themes and aspirations (single README.md file)
+- `Undertakings/` — **U** — Active projects with tasks, reference docs, and planning
+- `Index/` — **I** — Archived undertakings and archived daily notes
+- `Daily/` — **D** — Active daily notes (`YYYY-MM-DD.md`)
+- `Evaluate/` — **E** — Reviews, retrospectives, and summaries
 
 ### Goals/README.md Structure
 

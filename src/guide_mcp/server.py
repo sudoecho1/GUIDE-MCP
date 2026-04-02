@@ -11,11 +11,13 @@ from fastmcp import FastMCP
 # Configuration
 NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documents" / "MyNotebook")))
 
-# GUIDE folder structure
+# GUIDE folder structure — each letter maps to a top-level folder
 GUIDE_FOLDERS = {
     "goals": "Goals",
     "undertakings": "Undertakings",
     "index": "Index",
+    "daily": "Daily",
+    "evaluate": "Evaluate",
 }
 
 # Daily note template
@@ -162,7 +164,7 @@ def get_daily_notes_in_range(from_date: str, to_date: str) -> list[tuple[str, st
     current = start
     while current <= end:
         date_str = format_date(current)
-        note_path = f"{date_str}.md"
+        note_path = f"{GUIDE_FOLDERS['daily']}/{date_str}.md"
         full_path = NOTEBOOK_PATH / note_path
         if full_path.exists():
             content = full_path.read_text(encoding="utf-8")
@@ -294,19 +296,20 @@ def generate_period_summary(from_date: str, to_date: str, period_name: str) -> s
 def initialize_notebook() -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
-    Creates Goals/, Undertakings/, and Index/ with subfolders.
+    Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/.
     """
     for folder_name in GUIDE_FOLDERS.values():
         (NOTEBOOK_PATH / folder_name).mkdir(parents=True, exist_ok=True)
 
-    for subfolder in ["Undertakings", "Daily Notes", "Reviews"]:
+    # Index subfolders for archived content
+    for subfolder in ["Undertakings", "Daily Notes"]:
         (NOTEBOOK_PATH / GUIDE_FOLDERS["index"] / subfolder).mkdir(parents=True, exist_ok=True)
 
     goals_file = NOTEBOOK_PATH / _goals_path()
     if not goals_file.exists():
         _write_note(_goals_path(), "# Goals\n\n## Active\n\n## Paused\n\n## Completed\n")
 
-    return "Initialized GUIDE notebook: Goals/, Undertakings/, Index/"
+    return "Initialized GUIDE notebook: Goals/, Undertakings/, Index/, Daily/, Evaluate/"
 
 
 @mcp.tool()
@@ -317,8 +320,9 @@ def create_daily_note(date: str | None = None) -> str:
         date: Date in YYYY-MM-DD format (optional, defaults to today)
     """
     date_str = date or format_date(datetime.now())
-    _write_note(f"{date_str}.md", DAILY_NOTE_TEMPLATE.format(date=date_str))
-    return f"Created daily note: {date_str}.md"
+    note_path = f"{GUIDE_FOLDERS['daily']}/{date_str}.md"
+    _write_note(note_path, DAILY_NOTE_TEMPLATE.format(date=date_str))
+    return f"Created daily note: {note_path}"
 
 
 @mcp.tool()
@@ -596,15 +600,13 @@ def list_notes(folder: str, subfolder: str | None = None) -> str:
     """List all notes in a GUIDE folder.
 
     Args:
-        folder: goals, undertakings, index, or daily
+        folder: goals, undertakings, index, daily, or evaluate
         subfolder: Optional subfolder path
     """
-    if folder == "daily":
-        folder_path = ""
-    elif folder in GUIDE_FOLDERS:
+    if folder in GUIDE_FOLDERS:
         folder_path = GUIDE_FOLDERS[folder]
     else:
-        return f"Invalid folder '{folder}'. Use: goals, undertakings, index, daily"
+        return f"Invalid folder '{folder}'. Use: goals, undertakings, index, daily, evaluate"
 
     if subfolder:
         folder_path = str(Path(folder_path) / subfolder)
@@ -676,8 +678,9 @@ def archive_daily_notes(from_date: str, to_date: str) -> str:
     date_range = f"{from_date}_to_{to_date}"
     archive_base = f"{GUIDE_FOLDERS['index']}/Daily Notes/{year}/{month}/{date_range}"
 
-    for filename, content in notes:
-        _move_note(filename, f"{archive_base}/{filename}")
+    for note_path, content in notes:
+        basename = Path(note_path).name
+        _move_note(note_path, f"{archive_base}/{basename}")
 
     period_name = f"Archived: {from_date} to {to_date}"
     summary = generate_period_summary(from_date, to_date, period_name)
@@ -708,7 +711,7 @@ def create_review(from_date: str, to_date: str, review_name: str | None = None) 
     end = parse_date(to_date)
     days_diff = (end - start).days + 1
     year = start.year
-    reviews_base = f"{GUIDE_FOLDERS['index']}/Reviews"
+    reviews_base = GUIDE_FOLDERS["evaluate"]
 
     if days_diff <= 7:
         week_num = start.isocalendar()[1]
