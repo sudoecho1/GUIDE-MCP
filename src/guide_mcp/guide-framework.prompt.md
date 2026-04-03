@@ -17,32 +17,40 @@ I use the **GUIDE method** to organize notes:
 ## Folder Structure
 
 Each letter in GUIDE maps to a top-level folder:
-- `Goals/` — **G** — Directional themes and aspirations (single README.md file)
+- `Goals/` — **G** — One file per goal. Directional themes, not rigid targets.
 - `Undertakings/` — **U** — Active projects with tasks, reference docs, and planning
-- `Index/` — **I** — Archived undertakings and archived daily notes
+- `Index/` — **I** — Archived undertakings and archived daily notes (RAG-searchable)
 - `Daily/` — **D** — Active daily notes (`YYYY-MM-DD.md`)
-- `Evaluate/` — **E** — Reviews, retrospectives, and summaries
+- `Evaluate/` — **E** — Weekly reviews and monthly evaluations
 
-### Goals/README.md Structure
+### Goal File Structure
 
-All goals live in a single file with three sections:
+Each goal is a separate file in `Goals/` (e.g., `Goals/Grow Technical Skills.md`):
 
 ```markdown
-# Goals
+# Goal Name
 
-## Active
-### Goal Name
 One-line directional description.
-- **Undertakings:** [[Project A]], [[Project B]]
 
-## Paused
+**Status:** Active
 
-## Completed
+## Undertakings
+- [[Project A]]
+- [[Project B]]
+
+## Notes
+Why this matters, context, reflections.
+
+## History
+- 2026-04-02: Created
+- 2026-03-15: Linked [[New Project]]
 ```
 
 - Goals are directional themes, not rigid measurable targets
 - Each goal links to its undertakings via wikilinks
-- Moving a goal between sections is a simple cut/paste within the file
+- Status field controls grouping: Active, Paused, or Completed
+- Notes section captures context and reflections
+- History section auto-tracks changes
 
 ### Undertaking Structure
 

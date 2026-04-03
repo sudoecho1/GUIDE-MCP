@@ -30,7 +30,7 @@ This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 
 ## Folder Structure
 
-- `Goals/` — All goals in a single README.md. Directional themes, not rigid targets.
+- `Goals/` — One file per goal. Directional themes with linked undertakings, notes, and history.
 - `Undertakings/` — Active projects. Each has a README.md with tasks, goal link, and status.
 - `Index/` — Archive. Completed undertakings and old daily notes go here.
 - `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
@@ -127,82 +127,132 @@ def _list_notes_in_folder(folder_path: str) -> list[str]:
     return [f.name for f in full_path.iterdir() if f.is_file() and f.suffix == ".md"]
 
 
-def _goals_path() -> str:
-    return f"{GUIDE_FOLDERS['goals']}/README.md"
+def _goals_dir() -> Path:
+    return NOTEBOOK_PATH / GUIDE_FOLDERS["goals"]
 
 
-def _read_goals_content() -> str:
-    return _read_note(_goals_path())
+def _goal_file_path(name: str) -> str:
+    """Return relative path for a goal file."""
+    return f"{GUIDE_FOLDERS['goals']}/{name}.md"
 
 
-def _parse_goals(content: str) -> dict[str, list[dict]]:
-    """Parse Goals/README.md into structured data.
+def _parse_goal_file(content: str) -> dict:
+    """Parse an individual goal file into structured data.
 
-    Returns dict with keys: 'Active', 'Paused', 'Completed'.
-    Each value is a list of dicts: {'name', 'description', 'undertakings'}
+    Returns dict: {'name', 'description', 'status', 'undertakings', 'notes', 'history'}
     """
-    sections: dict[str, list[dict]] = {"Active": [], "Paused": [], "Completed": []}
-    current_section = None
-    current_goal = None
+    goal = {"name": "", "description": "", "status": "Active", "undertakings": [], "notes": "", "history": ""}
 
+    section = None
     for line in content.split("\n"):
         stripped = line.strip()
 
-        if stripped.startswith("## "):
-            section_name = stripped[3:].strip()
-            if section_name in sections:
-                if current_goal and current_section:
-                    sections[current_section].append(current_goal)
-                current_section = section_name
-                current_goal = None
+        if stripped.startswith("# ") and not stripped.startswith("## "):
+            goal["name"] = stripped[2:].strip()
             continue
 
-        if current_section is None:
+        if stripped.startswith("**Status:**"):
+            goal["status"] = stripped.replace("**Status:**", "").strip()
             continue
 
-        if stripped.startswith("### "):
-            if current_goal:
-                sections[current_section].append(current_goal)
-            current_goal = {"name": stripped[4:].strip(), "description": "", "undertakings": []}
+        if stripped.startswith("## Undertakings"):
+            section = "undertakings"
+            continue
+        elif stripped.startswith("## Notes"):
+            section = "notes"
+            continue
+        elif stripped.startswith("## History"):
+            section = "history"
+            continue
+        elif stripped.startswith("## "):
+            section = None
             continue
 
-        if current_goal is None:
-            continue
+        if section is None:
+            # Lines before any section heading are the description
+            if stripped and not stripped.startswith("**") and goal["name"]:
+                if goal["description"]:
+                    goal["description"] += " " + stripped
+                else:
+                    goal["description"] = stripped
+        elif section == "undertakings":
+            links = re.findall(r'\[\[([^\]]+)\]\]', stripped)
+            goal["undertakings"].extend(links)
+        elif section == "notes":
+            goal["notes"] += line + "\n"
+        elif section == "history":
+            goal["history"] += line + "\n"
 
-        if stripped.startswith("- **Undertakings:**"):
-            links_part = stripped.split("**Undertakings:**")[1].strip()
-            if links_part and links_part != "\u2014":
-                current_goal["undertakings"] = re.findall(r'\[\[([^\]]+)\]\]', links_part)
-        elif stripped and not stripped.startswith("- **"):
-            if current_goal["description"]:
-                current_goal["description"] += " " + stripped
-            else:
-                current_goal["description"] = stripped
-
-    if current_goal and current_section:
-        sections[current_section].append(current_goal)
-
-    return sections
+    goal["notes"] = goal["notes"].strip()
+    goal["history"] = goal["history"].strip()
+    return goal
 
 
-def _rebuild_goals_file(sections: dict[str, list[dict]]) -> str:
-    lines = ["# Goals", ""]
-
-    for section_name in ["Active", "Paused", "Completed"]:
-        lines.append(f"## {section_name}")
+def _build_goal_file(goal: dict) -> str:
+    """Build markdown content for an individual goal file."""
+    lines = [f"# {goal['name']}", ""]
+    if goal.get("description"):
+        lines.append(goal["description"])
         lines.append("")
-        for goal in sections.get(section_name, []):
-            lines.append(f"### {goal['name']}")
-            if goal["description"]:
-                lines.append(goal["description"])
-            if goal["undertakings"]:
-                links = ", ".join(f"[[{u}]]" for u in goal["undertakings"])
-                lines.append(f"- **Undertakings:** {links}")
-            else:
-                lines.append("- **Undertakings:** \u2014")
-            lines.append("")
+
+    lines.append(f"**Status:** {goal.get('status', 'Active')}")
+    lines.append("")
+
+    lines.append("## Undertakings")
+    if goal.get("undertakings"):
+        for u in goal["undertakings"]:
+            lines.append(f"- [[{u}]]")
+    else:
+        lines.append("*(none)*")
+    lines.append("")
+
+    lines.append("## Notes")
+    lines.append(goal.get("notes", ""))
+    lines.append("")
+
+    lines.append("## History")
+    lines.append(goal.get("history", ""))
+    lines.append("")
 
     return "\n".join(lines)
+
+
+def _read_goal(name: str) -> dict | None:
+    """Read and parse a single goal file. Returns None if not found."""
+    path = NOTEBOOK_PATH / _goal_file_path(name)
+    if not path.exists():
+        return None
+    content = path.read_text(encoding="utf-8")
+    return _parse_goal_file(content)
+
+
+def _write_goal(goal: dict) -> None:
+    """Write a goal dict to its file."""
+    _write_note(_goal_file_path(goal["name"]), _build_goal_file(goal))
+
+
+def _list_all_goals() -> list[dict]:
+    """Read all goal files and return parsed dicts."""
+    goals_dir = _goals_dir()
+    if not goals_dir.exists():
+        return []
+    goals = []
+    for f in sorted(goals_dir.iterdir()):
+        if f.is_file() and f.suffix == ".md":
+            content = f.read_text(encoding="utf-8")
+            goals.append(_parse_goal_file(content))
+    return goals
+
+
+def _goals_by_status() -> dict[str, list[dict]]:
+    """Return all goals grouped by status."""
+    result: dict[str, list[dict]] = {"Active": [], "Paused": [], "Completed": []}
+    for goal in _list_all_goals():
+        status = goal.get("status", "Active")
+        if status not in result:
+            result[status] = []
+        result[status].append(goal)
+    return result
 
 
 def get_daily_notes_in_range(from_date: str, to_date: str) -> list[tuple[str, str]]:
@@ -397,9 +447,7 @@ def initialize_notebook(editor: str = "claude") -> str:
     for subfolder in ["Undertakings", "Daily Notes"]:
         (NOTEBOOK_PATH / GUIDE_FOLDERS["index"] / subfolder).mkdir(parents=True, exist_ok=True)
 
-    goals_file = NOTEBOOK_PATH / _goals_path()
-    if not goals_file.exists():
-        _write_note(_goals_path(), "# Goals\n\n## Active\n\n## Paused\n\n## Completed\n")
+    # Goals/ folder is created above with the other GUIDE folders — no README needed
 
     # Write LLM instruction file
     instructions_path = NOTEBOOK_PATH / config["instructions"]
@@ -453,13 +501,30 @@ def create_daily_note(date: str | None = None) -> str:
 
 @mcp.tool()
 def read_goals() -> str:
-    """Read the Goals file. Use this during your morning Evaluate to review active goals."""
-    return _read_goals_content()
+    """List all goals grouped by status. Use during morning Evaluate to review active goals."""
+    sections = _goals_by_status()
+    lines = []
+
+    for status in ["Active", "Paused", "Completed"]:
+        goals = sections.get(status, [])
+        if not goals:
+            continue
+        lines.append(f"## {status}")
+        lines.append("")
+        for g in goals:
+            u_count = len(g["undertakings"])
+            u_label = f"{u_count} undertaking{'s' if u_count != 1 else ''}" if u_count else "no undertakings"
+            lines.append(f"- **{g['name']}** — {g['description']} ({u_label})")
+        lines.append("")
+
+    return "\n".join(lines) if lines else "No goals found. Add goals with the add_goal tool."
 
 
 @mcp.tool()
 def add_goal(name: str, description: str, status: str = "Active") -> str:
-    """Add a new goal to the Goals file.
+    """Add a new goal.
+
+    Creates a new goal file in Goals/.
 
     Args:
         name: Goal name (e.g., "Grow Technical Skills")
@@ -469,17 +534,20 @@ def add_goal(name: str, description: str, status: str = "Active") -> str:
     if status not in ("Active", "Paused", "Completed"):
         return f"Invalid status '{status}'. Must be Active, Paused, or Completed."
 
-    content = _read_goals_content()
-    sections = _parse_goals(content)
+    existing = _read_goal(name)
+    if existing:
+        return f"Goal '{name}' already exists."
 
-    for section_goals in sections.values():
-        for goal in section_goals:
-            if goal["name"].lower() == name.lower():
-                return f"Goal '{name}' already exists."
-
-    sections[status].append({"name": name, "description": description, "undertakings": []})
-    _write_note(_goals_path(), _rebuild_goals_file(sections))
-    return f"Added goal '{name}' under {status}."
+    goal = {
+        "name": name,
+        "description": description,
+        "status": status,
+        "undertakings": [],
+        "notes": "",
+        "history": f"- {format_date(datetime.now())}: Created",
+    }
+    _write_goal(goal)
+    return f"Added goal '{name}' ({status}): {_goal_file_path(name)}"
 
 
 @mcp.tool()
@@ -497,44 +565,38 @@ def update_goal(
         add_undertaking: Name of an undertaking to link
         remove_undertaking: Name of an undertaking to unlink
     """
-    content = _read_goals_content()
-    sections = _parse_goals(content)
-
-    found_section = None
-    found_goal = None
-    for section_name, goals in sections.items():
-        for goal in goals:
-            if goal["name"].lower() == name.lower():
-                found_section = section_name
-                found_goal = goal
-                break
-        if found_goal:
-            break
-
-    if not found_goal:
+    goal = _read_goal(name)
+    if not goal:
         return f"Goal '{name}' not found."
 
     changes = []
+    today = format_date(datetime.now())
 
-    if add_undertaking and add_undertaking not in found_goal["undertakings"]:
-        found_goal["undertakings"].append(add_undertaking)
+    if add_undertaking and add_undertaking not in goal["undertakings"]:
+        goal["undertakings"].append(add_undertaking)
         changes.append(f"linked [[{add_undertaking}]]")
 
-    if remove_undertaking and remove_undertaking in found_goal["undertakings"]:
-        found_goal["undertakings"].remove(remove_undertaking)
+    if remove_undertaking and remove_undertaking in goal["undertakings"]:
+        goal["undertakings"].remove(remove_undertaking)
         changes.append(f"unlinked [[{remove_undertaking}]]")
 
-    if status and status != found_section:
+    if status and status != goal["status"]:
         if status not in ("Active", "Paused", "Completed"):
             return f"Invalid status '{status}'. Must be Active, Paused, or Completed."
-        sections[found_section].remove(found_goal)
-        sections[status].append(found_goal)
+        goal["status"] = status
         changes.append(f"moved to {status}")
 
     if not changes:
         return f"No changes made to goal '{name}'."
 
-    _write_note(_goals_path(), _rebuild_goals_file(sections))
+    # Append to history
+    history_entry = f"- {today}: {', '.join(changes)}"
+    if goal["history"]:
+        goal["history"] = history_entry + "\n" + goal["history"]
+    else:
+        goal["history"] = history_entry
+
+    _write_goal(goal)
     return f"Updated goal '{name}': {', '.join(changes)}."
 
 
@@ -545,8 +607,7 @@ def morning_evaluate() -> str:
     Reads all active goals and their linked undertakings, returning a structured
     summary with open tasks. Use this to decide your focus for the day.
     """
-    content = _read_goals_content()
-    sections = _parse_goals(content)
+    sections = _goals_by_status()
     active_goals = sections.get("Active", [])
 
     if not active_goals:
@@ -627,18 +688,10 @@ def create_undertaking(name: str, description: str, goal: str | None = None, tag
     _write_note(readme_path, content)
 
     if goal:
-        try:
-            goals_content = _read_goals_content()
-            sections = _parse_goals(goals_content)
-            for section_goals in sections.values():
-                for g in section_goals:
-                    if g["name"].lower() == goal.lower():
-                        if name not in g["undertakings"]:
-                            g["undertakings"].append(name)
-                        break
-            _write_note(_goals_path(), _rebuild_goals_file(sections))
-        except FileNotFoundError:
-            pass
+        g = _read_goal(goal)
+        if g and name not in g["undertakings"]:
+            g["undertakings"].append(name)
+            _write_goal(g)
 
     return f"Created undertaking: {readme_path}"
 
@@ -661,16 +714,11 @@ def complete_undertaking(name: str) -> str:
     dest_full.parent.mkdir(parents=True, exist_ok=True)
     source_full.rename(dest_full)
 
-    try:
-        goals_content = _read_goals_content()
-        sections = _parse_goals(goals_content)
-        for section_goals in sections.values():
-            for goal in section_goals:
-                if name in goal["undertakings"]:
-                    goal["undertakings"].remove(name)
-        _write_note(_goals_path(), _rebuild_goals_file(sections))
-    except FileNotFoundError:
-        pass
+    # Unlink from all goals that reference this undertaking
+    for g in _list_all_goals():
+        if name in g["undertakings"]:
+            g["undertakings"].remove(name)
+            _write_goal(g)
 
     # Auto-index the archived undertaking
     indexed = 0
@@ -930,12 +978,8 @@ def weekly_review(week_start: str | None = None) -> str:
             unfocused_incomplete.extend(s["incomplete_tasks"])
 
     # Get all active goals to identify neglected ones
-    try:
-        goals_content = _read_goals_content()
-        sections = _parse_goals(goals_content)
-        active_goal_names = [g["name"] for g in sections.get("Active", [])]
-    except FileNotFoundError:
-        active_goal_names = []
+    sections = _goals_by_status()
+    active_goal_names = [g["name"] for g in sections.get("Active", [])]
 
     focused_goals = set(goal_days.keys())
     neglected_goals = [g for g in active_goal_names if g not in focused_goals]
@@ -1075,14 +1119,9 @@ def monthly_evaluation(year: int, month: int) -> str:
             goal_total_completed[focus] = goal_total_completed.get(focus, 0) + len(s["completed_tasks"])
 
     # Get active goals
-    try:
-        goals_content = _read_goals_content()
-        sections = _parse_goals(goals_content)
-        active_goals = sections.get("Active", [])
-        active_goal_names = [g["name"] for g in active_goals]
-    except FileNotFoundError:
-        active_goals = []
-        active_goal_names = []
+    sections = _goals_by_status()
+    active_goals = sections.get("Active", [])
+    active_goal_names = [g["name"] for g in active_goals]
 
     # Build the evaluation
     out = f"# {month_name} {year} — Monthly Evaluation\n\n"
