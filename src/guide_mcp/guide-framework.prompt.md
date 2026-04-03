@@ -177,6 +177,7 @@ The GUIDE MCP server provides tools to:
 
 **`create_undertaking`** — Create a new undertaking, optionally linked to a goal
 **`complete_undertaking`** — Archive to Index and unlink from goal automatically
+**`complete_goal`** — Archive a completed goal to Index/Goals/ and index with RAG
 
 #### Evaluation & Review Tools
 

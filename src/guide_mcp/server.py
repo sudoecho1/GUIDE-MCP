@@ -51,7 +51,10 @@ After creating the note, immediately run `morning_evaluate` and present the resu
 Suggest creating an undertaking with `create_undertaking`. Always ask which goal it serves before creating it. If no goal fits, ask if they want to add a new goal first.
 
 ### When the user completes an undertaking
-Use `complete_undertaking` to archive it and unlink from goals. Then check if the parent goal has any remaining undertakings — if not, mention it so the user can decide whether the goal needs new undertakings or should be paused/completed.
+Use `complete_undertaking` to archive it and unlink from goals. Then check if the parent goal has any remaining undertakings — if not, ask the user if they want to complete the goal with `complete_goal` (archives it to Index), add new undertakings, or pause it.
+
+### When all undertakings under a goal are completed
+Suggest completing the goal with `complete_goal`. This archives the goal file to Index/Goals/ and indexes it with RAG for future reference.
 
 ### When it's Friday or the user mentions "end of week" or "weekly review"
 Suggest running `weekly_review`. After generating, highlight the neglected goals and ask if the user wants to fill in next week's intentions.
@@ -61,6 +64,9 @@ Suggest running `monthly_evaluation`. After generating, walk through the Goal Ev
 
 ### When the user asks to review or check goals
 Use `read_goals` first. If they want to make changes, use `update_goal` or `add_goal` as appropriate.
+
+### When creating or updating any note
+Automatically add relevant tags using `add_tags`. Infer tags from the content — topic, goal area, tools mentioned, etc. Keep tags broad and reusable (e.g., `#security`, `#mcp-development`, `#bjj`) rather than overly specific. Don't ask the user — just tag it.
 
 ### When archiving daily notes
 Use `archive_daily_notes` with the date range. Suggest running a weekly review first if one hasn't been generated for that period.
@@ -737,6 +743,70 @@ def complete_undertaking(name: str) -> str:
         pass
 
     msg = f"Completed '{name}': moved to {dest} and unlinked from goals."
+    if indexed:
+        msg += f" Indexed {indexed} chunks into RAG."
+    return msg
+
+
+@mcp.tool()
+def complete_goal(name: str) -> str:
+    """Complete a goal: archive it to Index/Goals/ and index with RAG.
+
+    Checks that all linked undertakings are completed first. If any are still
+    active, returns an error listing them so the user can decide what to do.
+
+    Args:
+        name: Name of the goal to complete
+    """
+    goal = _read_goal(name)
+    if not goal:
+        return f"Goal '{name}' not found."
+
+    if goal["status"] == "Completed":
+        return f"Goal '{name}' is already completed."
+
+    # Check for remaining active undertakings
+    active_undertakings = []
+    for u_name in goal["undertakings"]:
+        u_path = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / u_name
+        if u_path.exists():
+            active_undertakings.append(u_name)
+
+    if active_undertakings:
+        listing = ", ".join(f"[[{u}]]" for u in active_undertakings)
+        return (
+            f"Goal '{name}' still has active undertakings: {listing}. "
+            f"Complete or unlink them first, or use update_goal to unlink them "
+            f"if you want to complete the goal anyway."
+        )
+
+    # Update status and add history entry
+    today = format_date(datetime.now())
+    goal["status"] = "Completed"
+    history_entry = f"- {today}: Completed and archived"
+    if goal["history"]:
+        goal["history"] = history_entry + "\n" + goal["history"]
+    else:
+        goal["history"] = history_entry
+
+    # Write the updated file, then move to Index/Goals/
+    _write_goal(goal)
+
+    source = _goal_file_path(name)
+    dest = f"{GUIDE_FOLDERS['index']}/Goals/{name}.md"
+    dest_full = NOTEBOOK_PATH / dest
+    dest_full.parent.mkdir(parents=True, exist_ok=True)
+    (NOTEBOOK_PATH / source).rename(dest_full)
+
+    # Auto-index with RAG
+    indexed = 0
+    try:
+        from guide_mcp.rag import index_file
+        indexed = index_file(NOTEBOOK_PATH, dest)
+    except Exception:
+        pass
+
+    msg = f"Completed goal '{name}': archived to {dest}."
     if indexed:
         msg += f" Indexed {indexed} chunks into RAG."
     return msg

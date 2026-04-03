@@ -78,6 +78,7 @@ Notes use `[[wikilinks]]` to connect goals and undertakings. For clickable links
 | `read_goals` | List all goals grouped by status |
 | `add_goal` | Create a new goal file |
 | `update_goal` | Change status or link/unlink undertakings |
+| `complete_goal` | Archive a completed goal to Index and index with RAG |
 
 ### Undertakings
 | Tool | Description |
