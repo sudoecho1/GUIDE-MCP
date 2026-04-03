@@ -36,6 +36,10 @@ This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 - `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
 - `Evaluate/` — Weekly reviews and monthly evaluations.
 
+## Wikilinks
+
+Notes use `[[wikilinks]]` to connect goals, undertakings, and other files. To make these clickable in VS Code, install the [Foam](https://marketplace.visualstudio.com/items?itemName=foam.foam-vscode) extension. Obsidian supports wikilinks natively.
+
 ## Workflow Triggers
 
 Follow these behavioral rules when assisting the user:
