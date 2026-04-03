@@ -76,18 +76,18 @@ Use `archive_daily_notes` with the date range. Suggest running a weekly review f
 DAILY_NOTE_TEMPLATE = """# {date}
 
 ## Evaluate
-**Focus:**
+**Focus:** [[]]
 **Why:**
 
-## Planned
+## Tasks
 - [ ]
-
-## Unplanned
--
 
 ---
 
 ## Notes
+
+
+## Reflections
 
 """
 
@@ -282,9 +282,9 @@ def summarize_daily_note(filename: str, content: str) -> dict[str, any]:
         "focus_goal": "",
         "focus_why": "",
         "evaluate": [],
-        "planned": [],
-        "unplanned": [],
+        "tasks": [],
         "notes": [],
+        "reflections": [],
         "completed_tasks": [],
         "incomplete_tasks": [],
     }
@@ -295,25 +295,29 @@ def summarize_daily_note(filename: str, content: str) -> dict[str, any]:
 
         if "## Evaluate" in line:
             section = "evaluate"
-        elif "## Planned" in line:
-            section = "planned"
-        elif "## Unplanned" in line:
-            section = "unplanned"
+        elif line_stripped in ("## Tasks", "## Planned"):
+            section = "tasks"
         elif "## Notes" in line:
             section = "notes"
+        elif "## Reflections" in line:
+            section = "reflections"
+        elif line_stripped.startswith("## Unplanned"):
+            section = "tasks"  # backwards compat: fold into tasks
         elif line_stripped.startswith("##") or line_stripped.startswith("---"):
             section = None
         elif section and line_stripped and not line_stripped.startswith("#"):
             summary[section].append(line_stripped)
 
-            # Extract focus goal and why from Evaluate section
             if section == "evaluate":
                 if line_stripped.startswith("**Focus:**"):
-                    summary["focus_goal"] = line_stripped.replace("**Focus:**", "").strip()
+                    raw = line_stripped.replace("**Focus:**", "").strip()
+                    # Extract goal name from wikilink if present
+                    match = re.search(r'\[\[([^\]]+)\]\]', raw)
+                    summary["focus_goal"] = match.group(1) if match else raw
                 elif line_stripped.startswith("**Why:**"):
                     summary["focus_why"] = line_stripped.replace("**Why:**", "").strip()
 
-            if section in ["planned", "unplanned"]:
+            if section == "tasks":
                 if line_stripped.startswith("- [x]") or line_stripped.startswith("[x]"):
                     summary["completed_tasks"].append(line_stripped)
                 elif line_stripped.startswith("- [ ]") or line_stripped.startswith("[ ]"):

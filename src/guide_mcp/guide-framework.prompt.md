@@ -87,24 +87,24 @@ Daily notes are the primary touchpoint for execution.
 # YYYY-MM-DD
 
 ## Evaluate
-**Focus:**
+**Focus:** [[Goal Name]]
 **Why:**
 
-## Planned
+## Tasks
 - [ ]
-
-## Unplanned
--
 
 ---
 
 ## Notes
+
+
+## Reflections
 ```
 
-- **Evaluate:** The morning review section. `Focus` names the goal for the day. `Why` captures intent.
-- **Planned:** Tasks pulled from undertakings during the morning evaluate.
-- **Unplanned:** Ad-hoc work that arose during the day.
+- **Evaluate:** The morning review section. `Focus` is a wikilink to the day's goal. `Why` captures intent.
+- **Tasks:** All tasks for the day — planned or ad-hoc.
 - **Notes:** Freeform capture.
+- **Reflections:** Brief end-of-day reflection. What went well? What got in the way? Feeds into weekly reviews.
 
 ## Evaluation Cadences
 
