@@ -54,7 +54,7 @@ Why this matters, context, reflections.
 
 ### Undertaking Structure
 
-Each undertaking is a folder with a README.md:
+Each undertaking is a folder with a main file matching the project name (e.g., `Jackalope MCP/Jackalope MCP.md`):
 
 ```markdown
 # Undertaking Name

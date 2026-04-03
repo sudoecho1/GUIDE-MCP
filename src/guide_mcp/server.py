@@ -31,7 +31,7 @@ This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 ## Folder Structure
 
 - `Goals/` — One file per goal. Directional themes with linked undertakings, notes, and history.
-- `Undertakings/` — Active projects. Each has a README.md with tasks, goal link, and status.
+- `Undertakings/` — Active projects. Each folder has a main file matching the project name.
 - `Index/` — Archive. Completed undertakings and old daily notes go here.
 - `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
 - `Evaluate/` — Weekly reviews and monthly evaluations.
@@ -626,7 +626,7 @@ def morning_evaluate() -> str:
             continue
 
         for uname in goal["undertakings"]:
-            readme_path = f"{GUIDE_FOLDERS['undertakings']}/{uname}/README.md"
+            readme_path = f"{GUIDE_FOLDERS['undertakings']}/{uname}/{uname}.md"
             full_path = NOTEBOOK_PATH / readme_path
 
             if not full_path.exists():
@@ -664,7 +664,7 @@ def create_undertaking(name: str, description: str, goal: str | None = None, tag
         goal: Name of the parent goal (optional)
         tags: Comma-separated tags (optional)
     """
-    readme_path = f"{GUIDE_FOLDERS['undertakings']}/{name}/README.md"
+    readme_path = f"{GUIDE_FOLDERS['undertakings']}/{name}/{name}.md"
     goal_line = f"**Goal:** [[{goal}]]" if goal else "**Goal:** \u2014"
     tag_line = ""
     if tags:
