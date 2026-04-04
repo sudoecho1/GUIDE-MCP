@@ -62,6 +62,9 @@ Suggest running `weekly_review`. After generating, highlight the neglected goals
 ### When it's the last day of the month or the user mentions "monthly review" or "monthly evaluation"
 Suggest running `monthly_evaluation`. After generating, walk through the Goal Evolution section together — for each goal, ask the user: keep, pause, complete, or evolve?
 
+### When the user wants to add a new goal
+Don't create it immediately. First, coach them toward a high-level directional theme — not a task, not a project, not a measurable target. Ask "what's the bigger picture?" If they say "Learn Kubernetes," push toward "Grow Cloud Infrastructure Skills." If they say "Run a marathon," push toward "Improve Physical Fitness." Goals should be broad enough to sustain multiple undertakings over months or years. Review existing goals with `read_goals` to check for overlap — the new goal might already fit under an existing one as an undertaking instead.
+
 ### When the user asks to review or check goals
 Use `read_goals` first. If they want to make changes, use `update_goal` or `add_goal` as appropriate.
 
