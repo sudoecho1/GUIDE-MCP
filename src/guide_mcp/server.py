@@ -857,7 +857,15 @@ def update_note(note_path: str, content: str, mode: str = "append") -> str:
     else:
         full_content = content
 
+    full_path = NOTEBOOK_PATH / note_path
     _write_note(note_path, full_content)
+
+    # Verify the write took effect (size check, not content — avoids token bloat)
+    written_size = full_path.stat().st_size
+    expected_size = len(full_content.encode("utf-8"))
+    if written_size != expected_size:
+        return f"ERROR: Write verification failed for {full_path} (expected {expected_size} bytes, got {written_size})"
+
     return f"Updated note: {note_path} ({mode})"
 
 
