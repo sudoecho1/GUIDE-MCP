@@ -620,7 +620,7 @@ def update_goal(
     return f"Updated goal '{name}': {', '.join(changes)}."
 
 
-REMINDERS_PATH = "Reminders.md"
+REMINDERS_PATH = "REMINDERS.md"
 
 
 def _read_reminders() -> list[dict]:
