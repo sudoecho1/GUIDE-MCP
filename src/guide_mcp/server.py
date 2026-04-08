@@ -71,6 +71,9 @@ Use `read_goals` first. If they want to make changes, use `update_goal` or `add_
 ### When creating or updating any note
 Automatically add relevant tags using `add_tags`. Infer tags from the content — topic, goal area, tools mentioned, etc. Keep tags broad and reusable (e.g., `#security`, `#mcp-development`, `#bjj`) rather than overly specific. Don't ask the user — just tag it.
 
+### When the user mentions needing to remember something
+Use `remind_me` immediately — don't ask the user to do it. If they mention a deadline or date, set the due_date. Use `dismiss_reminder` when a reminder is addressed.
+
 ### When archiving daily notes
 Use `archive_daily_notes` with the date range. Suggest running a weekly review first if one hasn't been generated for that period.
 
@@ -617,6 +620,82 @@ def update_goal(
     return f"Updated goal '{name}': {', '.join(changes)}."
 
 
+REMINDERS_PATH = "Reminders.md"
+
+
+def _read_reminders() -> list[dict]:
+    """Parse Reminders.md into a list of dicts with 'text', 'due', 'done'."""
+    full_path = NOTEBOOK_PATH / REMINDERS_PATH
+    if not full_path.exists():
+        return []
+    reminders = []
+    for line in full_path.read_text(encoding="utf-8").split("\n"):
+        line = line.strip()
+        if not line.startswith("- "):
+            continue
+        done = line.startswith("- [x]")
+        text = re.sub(r"^- \[[ x]\] ", "", line)
+        due_match = re.search(r"<!--\s*due:\s*(\d{4}-\d{2}-\d{2})\s*-->", text)
+        due = due_match.group(1) if due_match else None
+        text = re.sub(r"\s*<!--.*?-->", "", text).strip()
+        reminders.append({"text": text, "due": due, "done": done})
+    return reminders
+
+
+def _write_reminders(reminders: list[dict]) -> None:
+    """Write reminders list back to Reminders.md."""
+    lines = ["# Reminders", ""]
+    for r in reminders:
+        check = "x" if r["done"] else " "
+        due_tag = f" <!-- due: {r['due']} -->" if r.get("due") else ""
+        lines.append(f"- [{check}] {r['text']}{due_tag}")
+    lines.append("")
+    full_path = NOTEBOOK_PATH / REMINDERS_PATH
+    full_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+@mcp.tool()
+def remind_me(text: str, due_date: str | None = None) -> str:
+    """Add a reminder to Reminders.md.
+
+    Args:
+        text: The reminder text
+        due_date: Optional due date in YYYY-MM-DD format
+    """
+    if due_date:
+        try:
+            parse_date(due_date)
+        except ValueError:
+            return f"Invalid due_date '{due_date}'. Use YYYY-MM-DD format."
+
+    reminders = _read_reminders()
+    reminders.append({"text": text, "due": due_date, "done": False})
+    _write_reminders(reminders)
+
+    msg = f"Reminder added: '{text}'"
+    if due_date:
+        msg += f" (due {due_date})"
+    return msg
+
+
+@mcp.tool()
+def dismiss_reminder(text: str) -> str:
+    """Dismiss (remove) a reminder from Reminders.md by matching its text.
+
+    Args:
+        text: The reminder text to dismiss (partial match is fine)
+    """
+    reminders = _read_reminders()
+    matches = [r for r in reminders if text.lower() in r["text"].lower()]
+    if not matches:
+        return f"No reminder found matching '{text}'."
+    for r in matches:
+        reminders.remove(r)
+    _write_reminders(reminders)
+    removed = ", ".join(f"'{r['text']}'" for r in matches)
+    return f"Dismissed reminder(s): {removed}"
+
+
 @mcp.tool()
 def morning_evaluate() -> str:
     """Run the morning Evaluate ritual.
@@ -630,7 +709,23 @@ def morning_evaluate() -> str:
     if not active_goals:
         return "No active goals found. Add goals with the add_goal tool."
 
-    lines = ["# Morning Evaluate", "", f"**Date:** {format_date(datetime.now())}", ""]
+    today = format_date(datetime.now())
+    lines = ["# Morning Evaluate", "", f"**Date:** {today}", ""]
+
+    # Surface due/overdue reminders at the top
+    reminders = [r for r in _read_reminders() if not r["done"]]
+    due_reminders = [r for r in reminders if r["due"] and r["due"] <= today]
+    undated_reminders = [r for r in reminders if not r["due"]]
+
+    if due_reminders or undated_reminders:
+        lines.append("## Reminders")
+        for r in due_reminders:
+            overdue = r["due"] < today
+            tag = f" *(overdue since {r['due']})*" if overdue else " *(due today)*"
+            lines.append(f"- {r['text']}{tag}")
+        for r in undated_reminders:
+            lines.append(f"- {r['text']}")
+        lines.append("")
 
     for goal in active_goals:
         lines.append(f"## {goal['name']}")
@@ -952,7 +1047,7 @@ def archive_daily_notes(from_date: str, to_date: str) -> str:
     date_range = f"{from_date}_to_{to_date}"
     archive_base = f"{GUIDE_FOLDERS['index']}/Daily Notes/{year}/{month}/{date_range}"
 
-    for note_path, content in notes:
+    for note_path, _ in notes:
         basename = Path(note_path).name
         _move_note(note_path, f"{archive_base}/{basename}")
 
