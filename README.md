@@ -40,7 +40,7 @@ Notebook/
 ### Install
 
 ```bash
-git clone https://github.com/yourusername/GUIDE-MCP.git
+git clone https://github.com/sudoecho1/GUIDE-MCP.git
 cd GUIDE-MCP
 python -m venv venv
 source venv/bin/activate
