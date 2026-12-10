@@ -132,6 +132,7 @@ def set_intentions(text: str, focus: str, why: str) -> str:
 
 _REVIEW = "## Review"
 _NEXT = "### Next Week's Intentions"
+_TAGS_RE = re.compile(r"#?tags:", re.IGNORECASE)
 _FILED_RE = re.compile(r"\s*→ \[\[[^\]]*\]\]\s*$")
 
 
@@ -194,7 +195,8 @@ def _note_spans(lines: list[str], start: int, end: int) -> list[tuple[int, int]]
             cur = [i, i + 1, 0]
     if cur:
         spans.append((cur[0], cur[1]))
-    return spans
+    # A 'Tags:' / '#tags:' paragraph (written by add_tags) is metadata, not a note.
+    return [(a, b) for a, b in spans if not _TAGS_RE.match(lines[a])]
 
 
 def parse_notes(text: str) -> list[tuple[str, bool]]:

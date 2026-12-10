@@ -157,3 +157,10 @@ def test_set_next_intentions():
     bare = set_next_intentions("# W\n\n## Review\nstuff\n", "A", "")
     assert read_intentions(bare, "### Next Week's Intentions") == ("A", "")
     assert bare.startswith("# W\n\n## Review\nstuff\n")
+
+
+def test_parse_notes_skips_tag_lines():
+    text = "## Notes\n- real note\n\nTags: #a #b\n\n#tags: #c\n\ntags: #d\n\npara\n"
+    assert parse_notes(text) == [("- real note", False), ("para", False)]
+    marked = mark_note_filed(text, "para", "U")
+    assert "para → [[U]]" in marked and "Tags: #a #b\n" in marked

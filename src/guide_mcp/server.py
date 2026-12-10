@@ -73,7 +73,7 @@ Don't create it immediately. First, coach them toward a high-level directional t
 Use `read_goals` first. If they want to make changes, use `update_goal` or `add_goal` as appropriate.
 
 ### When creating or updating any note
-Automatically add relevant tags using `add_tags`. Infer tags from the content — topic, goal area, tools mentioned, etc. Keep tags broad and reusable (e.g., `#security`, `#mcp-development`, `#bjj`) rather than overly specific. Don't ask the user — just tag it.
+Automatically add relevant tags using `add_tags`. Infer tags from the content — topic, goal area, tools mentioned, etc. Keep tags broad and reusable (e.g., `#security`, `#mcp-development`, `#bjj`) rather than overly specific. Don't ask the user — just tag it.@@TAGS@@
 
 ### When the user mentions needing to remember something
 Use `remind_me` immediately — don't ask the user to do it. If they mention a deadline or date, set the due_date. Use `dismiss_reminder` when a reminder is addressed.
@@ -88,6 +88,7 @@ Use `remind_me` immediately — don't ask the user to do it. If they mention a d
 
 _CLAUDE_MD_PARTS = {
     "daily": {
+        'tags': "",
         'folders': """- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
 - `Evaluate/` — Weekly reviews and monthly evaluations.
 """,
@@ -105,6 +106,7 @@ Use `archive_daily_notes` with the date range. Suggest running a weekly review f
 """,
     },
     "weekly": {
+        'tags': " Skip the weekly note itself (`Evaluate/Weekly/`): it's a running log, not a topic note.",
         'folders': """- `Daily/` — unused in weekly mode.
 - `Evaluate/` — Weekly notes (running log + Friday review) and monthly evaluations.
 """,

@@ -413,3 +413,11 @@ def test_next_week_focus_survives_rerun_and_carries_over(notebook, monkeypatch):
     server.morning_evaluate()
     nxt = (notebook / "Evaluate/Weekly/2026/Week-51-2026-12-14.md").read_text()
     assert read_intentions(nxt, "## Intentions") == ("Running", "comp prep")
+
+
+def test_review_ignores_tags_paragraph(notebook):
+    server.add_note("- idea")
+    server.add_tags(WEEK, "weekly, homelab")
+    server.weekly_review()
+    files = read_week(notebook).split("### Notes to File")[1]
+    assert "idea" in files and "Tags:" not in files
