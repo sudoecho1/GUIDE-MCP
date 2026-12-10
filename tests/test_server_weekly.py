@@ -84,7 +84,7 @@ def test_file_note_appends_and_marks(notebook):
     p = _add_notes(notebook, "- back up database first\n")
     server.file_note("back up database", "U1")
     u = (notebook / "Undertakings/U1/U1.md").read_text()
-    assert "(from Week 50) - back up database first" in u
+    assert "- (from Week 50) back up database first" in u
     assert "- back up database first → [[U1]]" in p.read_text()
     assert "already filed" in server.file_note("back up database", "U1")
 
@@ -107,7 +107,7 @@ def test_file_note_exact_wins_and_adds_missing_notes_section(notebook):
     u.write_text("# U1\n\nbody\n")
     p = _add_notes(notebook, "- alpha\n- alpha two\n")
     server.file_note("- alpha", "U1")
-    assert "## Notes\n" in u.read_text() and "(from Week 50) - alpha" in u.read_text()
+    assert "## Notes\n" in u.read_text() and "- (from Week 50) alpha" in u.read_text()
     assert "- alpha → [[U1]]" in p.read_text() and "- alpha two\n" in p.read_text()
 
 
@@ -421,3 +421,39 @@ def test_review_ignores_tags_paragraph(notebook):
     server.weekly_review()
     files = read_week(notebook).split("### Notes to File")[1]
     assert "idea" in files and "Tags:" not in files
+
+
+def test_file_note_keeps_nested_bullets(notebook):
+    server.create_undertaking("U1", "d")
+    server.add_note("- parent point\n  - child detail\n    more")
+    server.file_note("parent point", "U1")
+    u = (notebook / "Undertakings/U1/U1.md").read_text()
+    assert "- (from Week 50) parent point\n  - child detail\n    more\n" in u
+
+
+def test_file_note_paragraph_prefix(notebook):
+    server.create_undertaking("U1", "d")
+    server.add_note("plain paragraph\nsecond line")
+    server.file_note("plain paragraph", "U1")
+    u = (notebook / "Undertakings/U1/U1.md").read_text()
+    assert "(from Week 50) plain paragraph\nsecond line" in u
+
+
+def test_file_note_matches_first_line_of_multiline_input(notebook):
+    server.create_undertaking("U1", "d")
+    server.add_note("- parent point\n  - child detail")
+    out = server.file_note("- parent point\n  - child detail", "U1")
+    assert "Filed note" in out
+    assert "- parent point → [[U1]]" in read_week(notebook)
+
+
+def test_file_note_into_past_week(notebook, monkeypatch):
+    server.create_undertaking("U1", "d")
+    server.add_note("- last week idea")
+    monkeypatch.setattr(server, "_today", lambda: date(2026, 12, 14))
+    assert "not found" in server.file_note("last week idea", "U1").lower()
+    out = server.file_note("last week idea", "U1", week_start="2026-12-09")
+    assert WEEK in out
+    assert "- last week idea → [[U1]]" in read_week(notebook)
+    u = (notebook / "Undertakings/U1/U1.md").read_text()
+    assert "- (from Week 50) last week idea" in u

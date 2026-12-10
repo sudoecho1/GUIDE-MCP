@@ -67,6 +67,7 @@ def test_weekly_template_rules():
     assert "unused in weekly mode" in t
     assert "`add_note`" in t and "next_week=True" in t
     assert "Skip the weekly note itself" in t
+    assert "pass last week's Monday as `week_start`" in t
 
 
 def test_initialize_writes_cadence(notebook):

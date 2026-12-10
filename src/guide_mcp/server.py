@@ -126,6 +126,8 @@ Save it with `add_note` (not `update_note`), which puts it under `## Notes` in t
         'friday': """### When it's Friday or the user mentions "end of week" or "weekly review"
 Suggest running `weekly_review`. After generating, highlight the neglected goals. For every unfiled note under Notes to File, propose a target undertaking (or "leave") in one list and get a single approval, then call `file_note` for each approved line. Finally, ask for next week's Focus and Why and save them with `set_weekly_focus(focus, why, next_week=True)`.
 
+If the week has already ended (e.g. reviewing on Monday), pass last week's Monday as `week_start` to `weekly_review` and `file_note`, and save the Focus and Why for the new week with plain `set_weekly_focus(focus, why)`.
+
 """,
         'archive': """### When archiving undertakings and goals
 Use `complete_undertaking` and `complete_goal`, which archive to Index and unlink. Don't archive anything else unprompted.
@@ -1420,25 +1422,31 @@ def _weekly_review_weekly(monday: date) -> str:
 
 
 @_tool("weekly")
-def file_note(note: str, undertaking: str) -> str:
-    """File a note from this week's Notes into an undertaking's Notes section.
+def file_note(note: str, undertaking: str, week_start: str | None = None) -> str:
+    """File a note from a week's Notes into an undertaking's Notes section.
 
-    The note is matched by its first line (exact, else a unique substring). Its text is
-    appended to the undertaking's Notes with a "(from Week NN)" prefix, and the weekly note's
-    line is marked with a link to the undertaking.
+    The note is matched by its first line (exact, else a unique substring); if `note` has
+    several lines only its first line is used. Its text is appended to the undertaking's Notes
+    with a "(from Week NN)" prefix, and the weekly note's line is marked with a link to the
+    undertaking.
 
     Args:
-        note: Exact first line, or a unique substring of it, of a note in this week's Notes
+        note: Exact first line, or a unique substring of it, of a note in the week's Notes
         undertaking: Name of the undertaking to file it into
+        week_start: Any date (YYYY-MM-DD) in the week whose note to use, normally its Monday.
+                    Defaults to this week. Pass last week's Monday when reviewing late.
     """
-    rel, text = _load_or_create_week_note()
+    target_day = parse_date(week_start).date() if week_start else _today()
+    monday = weekly.week_monday(target_day)
+    rel, text = _load_or_create_week_note(monday)
     notes = weekly.parse_notes(text)
     firsts = [weekly.strip_filed_marker(n.split("\n")[0]) for n, _ in notes]
-    hits = [i for i, f in enumerate(firsts) if f.strip() == note.strip()]
+    note = note.strip().split("\n")[0].strip()
+    hits = [i for i, f in enumerate(firsts) if f.strip() == note]
     if not hits:
-        hits = [i for i, f in enumerate(firsts) if note.strip() and note.strip() in f]
+        hits = [i for i, f in enumerate(firsts) if note and note in f]
     if not hits:
-        return f"Note not found in this week's Notes: '{note}'. Nothing written."
+        return f"Note not found in the Notes of {rel}: '{note}'. Nothing written."
     if len(hits) > 1:
         options = "; ".join(f"'{firsts[i]}'" for i in hits)
         return f"Note '{note}' is ambiguous ({len(hits)} matches): {options}. Nothing written."
@@ -1450,8 +1458,12 @@ def file_note(note: str, undertaking: str) -> str:
     target = _undertaking_file(undertaking)
     if not target:
         return f"Undertaking '{undertaking}' not found in Undertakings or Index. Nothing written."
-    week_num = weekly.week_monday(_today()).isocalendar()[1]
-    block = f"(from Week {week_num:02d}) {full}"
+    label = f"(from Week {monday.isocalendar()[1]:02d})"
+    first, nl, rest = full.partition("\n")
+    if first.startswith("- "):
+        block = f"- {label} {first[2:]}{nl}{rest}"
+    else:
+        block = f"{label} {full}"
     utext = (NOTEBOOK_PATH / target).read_text(encoding="utf-8")
     new_utext = weekly.append_to_section(utext, "## Notes", block)
     new_text = weekly.mark_note_filed(text, full.split("\n")[0], undertaking)
