@@ -550,7 +550,10 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
 
     # Write LLM instruction file
     instructions_path = NOTEBOOK_PATH / config["instructions"]
-    if not instructions_path.exists():
+    existing = []
+    if instructions_path.exists():
+        existing.append(config["instructions"])
+    else:
         instructions_path.parent.mkdir(parents=True, exist_ok=True)
         instructions_path.write_text(claude_md_template(cadence), encoding="utf-8")
 
@@ -563,7 +566,9 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
         guide_mcp_bin = str(venv_bin / "guide-mcp")
 
     mcp_config_path = NOTEBOOK_PATH / config["mcp_path"]
-    if not mcp_config_path.exists():
+    if mcp_config_path.exists():
+        existing.append(config["mcp_path"])
+    else:
         mcp_data = {
             config["mcp_key"]: {
                 "guide-notes": {
@@ -583,7 +588,15 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
         "Goals/", "Undertakings/", "Index/", "Daily/", "Evaluate/",
         config["instructions"], config["mcp_path"],
     ]
-    return f"Initialized GUIDE notebook:\n" + "\n".join(f"  - {f}" for f in created)
+    msg = "Initialized GUIDE notebook:\n" + "\n".join(f"  - {f}" for f in created)
+    if existing:
+        msg += (
+            f"\n\nNote: {', '.join(existing)} already exist and were not changed, so cadence "
+            f"'{cadence}' was not applied to them. To switch cadence, set GUIDE_CADENCE in the "
+            "MCP config's env block, update the instruction file's workflow section, and "
+            "restart the MCP server."
+        )
+    return msg
 
 
 @_tool("daily")
@@ -841,11 +854,13 @@ def morning_evaluate() -> str:
     Reads all active goals and their linked undertakings, returning a structured
     summary with open tasks. Use this to decide your focus for the day or week.
     """
-    if not _goals_by_status().get("Active", []):
-        return "No active goals found. Add goals with the add_goal tool."
-
     if CADENCE == "weekly":
         rel, text = _load_or_create_week_note()
+        if not _goals_by_status().get("Active", []):
+            return (
+                "No active goals found. Add goals with the add_goal tool.\n\n"
+                f"**Week note:** {rel}"
+            )
         today = format_date(datetime.combine(_today(), datetime.min.time()))
         lines = ["# Weekly Kickoff", "", f"**Date:** {today}", f"**Week note:** {rel}", ""]
         lines += _evaluate_body(today)
@@ -860,6 +875,9 @@ def morning_evaluate() -> str:
             ]
         return "\n".join(lines)
 
+    if not _goals_by_status().get("Active", []):
+        return "No active goals found. Add goals with the add_goal tool."
+
     today = format_date(datetime.now())
     lines = ["# Morning Evaluate", "", f"**Date:** {today}", ""]
     lines += _evaluate_body(today)
@@ -867,6 +885,10 @@ def morning_evaluate() -> str:
 
 
 # --- Weekly note helpers ---
+#
+# Weekly-note writers do an unlocked read-modify-write of the whole file. Several server
+# processes (one per chat) can write the same week's note; there is no cross-process locking.
+# The window is tiny (read, edit in memory, write), so a lost update is possible but unlikely.
 
 
 def _flatten(text: str) -> str:
@@ -1418,7 +1440,8 @@ def _weekly_review_weekly(monday: date) -> str:
     body += f"\n{weekly._NEXT}\n**Focus:**\n**Why:**\n\nGenerated: {_today().isoformat()}\n"
     (NOTEBOOK_PATH / rel).write_text(weekly.replace_review(text, body), encoding="utf-8")
     final = (NOTEBOOK_PATH / rel).read_text(encoding="utf-8")
-    return f"Updated weekly review: {rel}\n\n{final[final.index('## Review'):]}"
+    review = re.search(r"^## Review[ \t]*$", final, re.MULTILINE)
+    return f"Updated weekly review: {rel}\n\n{final[review.start() if review else 0:]}"
 
 
 @_tool("weekly")
@@ -1684,7 +1707,7 @@ def _monthly_evaluation_weekly(
     out += "## New Goals to Consider\n\n"
     out += "- \n\n"
     out += "---\n\n"
-    out += f"Generated: {format_date(datetime.now())}\n"
+    out += f"Generated: {_today().isoformat()}\n"
 
     path = f"{GUIDE_FOLDERS['evaluate']}/Monthly/{year}/{month:02d}-{month_name}.md"
     _write_note(path, out)

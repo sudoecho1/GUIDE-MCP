@@ -457,3 +457,36 @@ def test_file_note_into_past_week(notebook, monkeypatch):
     assert "- last week idea → [[U1]]" in read_week(notebook)
     u = (notebook / "Undertakings/U1/U1.md").read_text()
     assert "- (from Week 50) last week idea" in u
+
+
+def test_kickoff_without_goals_still_creates_week_note(notebook):
+    out = server.morning_evaluate()
+    assert "No active goals found" in out
+    assert f"**Week note:** {WEEK}" in out
+    assert (notebook / WEEK).exists()
+
+
+def test_weekly_review_output_starts_at_review_heading(notebook):
+    server.add_note("- compare with ## Review of last week")
+    out = server.weekly_review()
+    assert out.split("\n\n", 1)[1].startswith("## Review\n")
+
+
+def test_monthly_weekly_generated_uses_today(notebook, monkeypatch):
+    monkeypatch.setattr(server, "_today", lambda: date(2027, 1, 3))
+    server.add_goal("Homelab", "d")
+    out = server.monthly_evaluation(2026, 12)
+    assert out.rstrip().endswith("Generated: 2027-01-03")
+
+
+def test_initialize_existing_files_reports_cadence_not_applied(notebook):
+    (notebook / "CLAUDE.md").write_text("mine\n")
+    (notebook / ".mcp.json").write_text("{}\n")
+    out = server.initialize_notebook("claude", cadence="weekly")
+    assert "already exist" in out and "GUIDE_CADENCE" in out and "restart" in out
+    assert (notebook / "CLAUDE.md").read_text() == "mine\n"
+
+
+def test_initialize_fresh_has_no_cadence_warning(notebook):
+    out = server.initialize_notebook("claude", cadence="weekly")
+    assert "already exist" not in out
