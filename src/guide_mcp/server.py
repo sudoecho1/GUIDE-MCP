@@ -14,6 +14,17 @@ from fastmcp import FastMCP
 # Configuration
 NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documents" / "MyNotebook")))
 
+# Cadence: "daily" (default) or "weekly". Controls which tools are registered.
+CADENCE = os.getenv("GUIDE_CADENCE", "daily").strip().lower()
+if CADENCE not in ("daily", "weekly"):
+    CADENCE = "daily"
+
+
+def _today():
+    """Single source of 'today' for weekly code (monkeypatchable in tests)."""
+    return datetime.now().date()
+
+
 # GUIDE folder structure — each letter maps to a top-level folder
 GUIDE_FOLDERS = {
     "goals": "Goals",
@@ -105,6 +116,17 @@ DAILY_NOTE_TEMPLATE = """# {date}
 
 # Initialize FastMCP server
 mcp = FastMCP("GUIDE")
+
+
+def _tool(*cadences: str):
+    """Register a function as an MCP tool only when the active CADENCE is listed."""
+
+    def decorator(fn):
+        if CADENCE in cadences:
+            return mcp.tool()(fn)
+        return fn
+
+    return decorator
 
 
 # --- Internal helpers ---
@@ -420,7 +442,7 @@ def generate_period_summary(from_date: str, to_date: str, period_name: str) -> s
 # --- MCP Tool definitions ---
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def initialize_notebook(editor: str = "claude") -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
@@ -506,7 +528,7 @@ def initialize_notebook(editor: str = "claude") -> str:
     return f"Initialized GUIDE notebook:\n" + "\n".join(f"  - {f}" for f in created)
 
 
-@mcp.tool()
+@_tool("daily")
 def create_daily_note(date: str | None = None) -> str:
     """Create a new daily note with the GUIDE template including the Evaluate section.
 
@@ -519,7 +541,7 @@ def create_daily_note(date: str | None = None) -> str:
     return f"Created daily note: {note_path}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def read_goals() -> str:
     """List all goals grouped by status. Use during morning Evaluate to review active goals."""
     sections = _goals_by_status()
@@ -540,7 +562,7 @@ def read_goals() -> str:
     return "\n".join(lines) if lines else "No goals found. Add goals with the add_goal tool."
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def add_goal(name: str, description: str, status: str = "Active") -> str:
     """Add a new goal.
 
@@ -570,7 +592,7 @@ def add_goal(name: str, description: str, status: str = "Active") -> str:
     return f"Added goal '{name}' ({status}): {_goal_file_path(name)}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def update_goal(
     name: str,
     status: str | None = None,
@@ -654,7 +676,7 @@ def _write_reminders(reminders: list[dict]) -> None:
     full_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def remind_me(text: str, due_date: str | None = None) -> str:
     """Add a reminder to Reminders.md.
 
@@ -678,7 +700,7 @@ def remind_me(text: str, due_date: str | None = None) -> str:
     return msg
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def dismiss_reminder(text: str) -> str:
     """Dismiss (remove) a reminder from Reminders.md by matching its text.
 
@@ -696,7 +718,7 @@ def dismiss_reminder(text: str) -> str:
     return f"Dismissed reminder(s): {removed}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def morning_evaluate() -> str:
     """Run the morning Evaluate ritual.
 
@@ -764,7 +786,7 @@ def morning_evaluate() -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def create_undertaking(name: str, description: str, goal: str | None = None, tags: str | None = None) -> str:
     """Create a new undertaking with a README.
 
@@ -808,7 +830,7 @@ def create_undertaking(name: str, description: str, goal: str | None = None, tag
     return f"Created undertaking: {readme_path}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def complete_undertaking(name: str) -> str:
     """Complete an undertaking: move it to Index and unlink it from its goal.
 
@@ -846,7 +868,7 @@ def complete_undertaking(name: str) -> str:
     return msg
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def complete_goal(name: str) -> str:
     """Complete a goal: archive it to Index/Goals/ and index with RAG.
 
@@ -910,7 +932,7 @@ def complete_goal(name: str) -> str:
     return msg
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def move_to_index(source_path: str, dest_path: str | None = None) -> str:
     """Move a file or folder to the Index.
 
@@ -927,7 +949,7 @@ def move_to_index(source_path: str, dest_path: str | None = None) -> str:
     return f"Moved {source_path} to {final_dest}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def read_note(note_path: str) -> str:
     """Read the contents of a note.
 
@@ -937,7 +959,7 @@ def read_note(note_path: str) -> str:
     return _read_note(note_path)
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def update_note(note_path: str, content: str, mode: str = "append") -> str:
     """Update or append content to an existing note.
 
@@ -964,7 +986,7 @@ def update_note(note_path: str, content: str, mode: str = "append") -> str:
     return f"Updated note: {note_path} ({mode})"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def list_notes(folder: str, subfolder: str | None = None) -> str:
     """List all notes in a GUIDE folder.
 
@@ -984,7 +1006,7 @@ def list_notes(folder: str, subfolder: str | None = None) -> str:
     return "\n".join(notes) if notes else f"No notes found in {folder_path or 'root'}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def search_by_tag(tag: str) -> str:
     """Search notes by tag across the entire notebook.
 
@@ -1009,7 +1031,7 @@ def search_by_tag(tag: str) -> str:
     return f"No notes found with tag {search_tag}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def add_tags(note_path: str, tags: str) -> str:
     """Add tags to an existing note.
 
@@ -1029,7 +1051,7 @@ def add_tags(note_path: str, tags: str) -> str:
     return f"Added tags to {note_path}: {formatted_tags}"
 
 
-@mcp.tool()
+@_tool("daily")
 def archive_daily_notes(from_date: str, to_date: str) -> str:
     """Archive a range of daily notes to the Index with a summary README.
 
@@ -1073,7 +1095,7 @@ def archive_daily_notes(from_date: str, to_date: str) -> str:
     return msg
 
 
-@mcp.tool()
+@_tool("daily")
 def create_review(from_date: str, to_date: str, review_name: str | None = None) -> str:
     """Generate a review/summary for a date range. Saves to Index/Reviews/.
 
@@ -1108,7 +1130,7 @@ def create_review(from_date: str, to_date: str, review_name: str | None = None) 
     return f"Created review: {path}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def weekly_review(week_start: str | None = None) -> str:
     """Run a goal-aware weekly review.
 
@@ -1246,7 +1268,7 @@ def weekly_review(week_start: str | None = None) -> str:
     return f"Created weekly review: {path}\n\n{out}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def monthly_evaluation(year: int, month: int) -> str:
     """Run a monthly goal evaluation.
 
@@ -1382,7 +1404,7 @@ def monthly_evaluation(year: int, month: int) -> str:
     return f"Created monthly evaluation: {path}\n\n{out}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def reindex_archive() -> str:
     """Rebuild the RAG index by scanning all files in Index/.
 
@@ -1395,7 +1417,7 @@ def reindex_archive() -> str:
     return f"Indexed {files} files ({chunks} chunks) from {GUIDE_FOLDERS['index']}/"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def search_index(query: str, n_results: int = 5) -> str:
     """Search the Index/ archive using natural language.
 
@@ -1432,7 +1454,7 @@ def search_index(query: str, n_results: int = 5) -> str:
     return out
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def index_stats() -> str:
     """Show statistics about the RAG index."""
     from guide_mcp.rag import get_stats
