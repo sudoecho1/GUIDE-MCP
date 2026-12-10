@@ -28,13 +28,14 @@ def test_daily_tool_set_unchanged():
     tools = registered_tools("daily")
     assert len(tools) == 24
     assert {"create_daily_note", "archive_daily_notes", "create_review"} <= tools
-    assert not {"log_work", "set_weekly_focus"} & tools
+    assert not {"log_work", "set_weekly_focus", "file_note", "add_note"} & tools
 
 
 def test_weekly_tool_set():
     tools = registered_tools("weekly")
     assert not {"create_daily_note", "archive_daily_notes", "create_review"} & tools
     assert {"morning_evaluate", "weekly_review", "monthly_evaluation"} <= tools
+    assert {"log_work", "set_weekly_focus", "file_note", "add_note"} <= tools
 
 
 def test_notebook_fixture(notebook):
@@ -64,6 +65,7 @@ def test_weekly_template_rules():
     for shared in ("add_tags", "remind_me", "complete_undertaking", "complete_goal", "monthly_evaluation", "## Tone"):
         assert shared in t
     assert "unused in weekly mode" in t
+    assert "`add_note`" in t and "next_week=True" in t
 
 
 def test_initialize_writes_cadence(notebook):

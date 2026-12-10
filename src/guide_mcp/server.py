@@ -118,11 +118,11 @@ Call `log_work("X", "<one-line summary>")` whenever something real happens: a de
 Call `log_work` with the undertaking name and a one-line summary. Don't ask first.
 
 ### When the user shares a loose note about their work
-Add it under `## Notes` in this week's note (via `update_note`) rather than straight into an undertaking. It gets filed during the Friday review.
+Save it with `add_note` (not `update_note`), which puts it under `## Notes` in this week's note rather than straight into an undertaking. It gets filed during the Friday review.
 
 """,
         'friday': """### When it's Friday or the user mentions "end of week" or "weekly review"
-Suggest running `weekly_review`. After generating, highlight the neglected goals. For every unfiled note under Notes to File, propose a target undertaking (or "leave") in one list and get a single approval, then call `file_note` for each approved line. Finally, ask for next week's Focus and Why and write them under `### Next Week's Intentions`.
+Suggest running `weekly_review`. After generating, highlight the neglected goals. For every unfiled note under Notes to File, propose a target undertaking (or "leave") in one list and get a single approval, then call `file_note` for each approved line. Finally, ask for next week's Focus and Why and save them with `set_weekly_focus(focus, why, next_week=True)`.
 
 """,
         'archive': """### When archiving undertakings and goals
@@ -1077,17 +1077,52 @@ def log_work(undertaking: str, note: str = "") -> str:
 
 
 @_tool("weekly")
-def set_weekly_focus(focus: str, why: str = "") -> str:
-    """Set this week's focus (and optionally why) in the weekly note's Intentions.
+def set_weekly_focus(focus: str, why: str = "", next_week: bool = False) -> str:
+    """Set the week's focus (and optionally why) in the weekly note.
+
+    By default writes this week's `## Intentions`. With next_week=True, writes the Focus/Why
+    under `### Next Week's Intentions` in this week's `## Review` (run weekly_review first);
+    they carry over into next week's note when it is created and survive review reruns.
 
     Args:
-        focus: The goal or theme to focus on this week
-        why: Why it matters this week (optional)
+        focus: The goal or theme to focus on
+        why: Why it matters (optional)
+        next_week: Write next week's intentions in the Review instead of this week's
     """
     rel, text = _load_or_create_week_note()
+    if next_week:
+        new = weekly.set_next_intentions(text, _flatten(focus), _flatten(why))
+        if new is None:
+            return (
+                f"{rel} has no ## Review yet. Run weekly_review first, then set next week's "
+                "focus. (If the week has already ended, set this week's focus with "
+                "set_weekly_focus(focus, why) instead.) Nothing written."
+            )
+        (NOTEBOOK_PATH / rel).write_text(new, encoding="utf-8")
+        return f"Set next week's focus in {rel}."
     text = weekly.set_intentions(text, _flatten(focus), _flatten(why))
     (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
     return f"Set weekly focus in {rel}."
+
+
+@_tool("weekly")
+def add_note(text: str) -> str:
+    """Add a loose note to this week's `## Notes` section (offered for filing at the review).
+
+    Use this instead of update_note for the weekly note: it always lands in Notes (before any
+    `## Review`), so a weekly_review rerun can't remove it. Multi-line notes are kept as-is;
+    a top-level `- ` bullet with indented lines, or a paragraph, counts as one note.
+
+    Args:
+        text: The note text
+    """
+    block = "\n".join(line.rstrip() for line in text.strip("\r\n").split("\n")).rstrip()
+    block = block.replace("\r", "")
+    if not block.strip():
+        return "Empty note. Nothing written."
+    rel, week_text = _load_or_create_week_note()
+    (NOTEBOOK_PATH / rel).write_text(weekly.add_note(week_text, block), encoding="utf-8")
+    return f"Added note to {rel}."
 
 
 @_tool("daily", "weekly")

@@ -145,3 +145,15 @@ def test_replace_review_carry_over_only_in_intentions_section():
     t = replace_review(t, new)
     assert "**Focus:** stray" in t
     assert read_intentions(t, "### Next Week's Intentions") == ("Running", "comp")
+
+
+def test_set_next_intentions():
+    from guide_mcp.weekly import set_next_intentions
+
+    assert set_next_intentions("# W\n\n## Notes\n", "A", "B") is None
+    text = "# W\n\n## Review\n\n### Next Week's Intentions\n**Focus:**\n**Why:**\n\nGenerated: x\n"
+    out = set_next_intentions(text, "A", "B")
+    assert "### Next Week's Intentions\n**Focus:** A\n**Why:** B\n\nGenerated: x\n" in out
+    bare = set_next_intentions("# W\n\n## Review\nstuff\n", "A", "")
+    assert read_intentions(bare, "### Next Week's Intentions") == ("A", "")
+    assert bare.startswith("# W\n\n## Review\nstuff\n")

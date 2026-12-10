@@ -68,8 +68,8 @@ def test_user_text_is_flattened(notebook):
 
 
 def test_weekly_tools_registered():
-    assert {"log_work", "set_weekly_focus"} <= registered_tools("weekly")
-    assert not {"log_work", "set_weekly_focus"} & registered_tools("daily")
+    assert {"log_work", "set_weekly_focus", "add_note"} <= registered_tools("weekly")
+    assert not {"log_work", "set_weekly_focus", "add_note"} & registered_tools("daily")
 
 
 def _add_notes(notebook, body):
@@ -352,3 +352,64 @@ Keep it running
 
 Generated: @TODAY@
 """
+
+
+# --- Final-review fixes ---
+
+
+def test_add_note_lands_in_notes_and_keeps_newlines(notebook):
+    server.log_work("X", "w")
+    out = server.add_note("- first idea\n  - detail   \n\n")
+    text = read_week(notebook)
+    notes = text.split("## Notes")[1]
+    assert "- first idea\n  - detail\n" in notes
+    assert WEEK in out
+    server.add_note("a paragraph note")
+    assert [n for n, _ in server.weekly.parse_notes(read_week(notebook))] == [
+        "- first idea\n  - detail",
+        "a paragraph note",
+    ]
+
+
+def test_add_note_rejects_empty(notebook):
+    assert "nothing" in server.add_note("  \n ").lower()
+
+
+def test_add_note_escapes_section_headings(notebook):
+    server.add_note("## Review\nnot a heading")
+    server.weekly_review()
+    text = read_week(notebook)
+    assert text.count("\n## Review\n") == 1
+    assert "\\## Review" in text.split("## Notes")[1].split("\n## Review\n")[0]
+
+
+def test_add_note_after_review_survives_rerun(notebook):
+    server.weekly_review()
+    server.add_note("- late idea")
+    server.weekly_review()
+    text = read_week(notebook)
+    head, review = text.split("\n## Review\n")
+    assert "- late idea" in head.split("## Notes")[1]
+    assert "late idea" in review.split("### Notes to File")[1]
+
+
+def test_next_week_focus_requires_review(notebook):
+    out = server.set_weekly_focus("Running", "comp", next_week=True)
+    assert "weekly_review" in out
+    assert "Next Week" not in read_week(notebook)
+
+
+def test_next_week_focus_survives_rerun_and_carries_over(notebook, monkeypatch):
+    server.add_goal("Fitness", "d")
+    server.weekly_review()
+    server.set_weekly_focus("Running", "comp\nprep", next_week=True)
+    assert read_intentions(read_week(notebook), "## Intentions") == ("", "")
+    server.weekly_review()
+    assert read_intentions(read_week(notebook), "### Next Week's Intentions") == (
+        "Running",
+        "comp prep",
+    )
+    monkeypatch.setattr(server, "_today", lambda: date(2026, 12, 14))
+    server.morning_evaluate()
+    nxt = (notebook / "Evaluate/Weekly/2026/Week-51-2026-12-14.md").read_text()
+    assert read_intentions(nxt, "## Intentions") == ("Running", "comp prep")

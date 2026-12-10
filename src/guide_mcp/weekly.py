@@ -104,10 +104,10 @@ def read_intentions(text: str, heading: str) -> tuple[str, str]:
     return focus, why
 
 
-def set_intentions(text: str, focus: str, why: str) -> str:
-    text = ensure_section(text, "## Intentions")
+def _set_focus_why(text: str, heading: str, focus: str, why: str) -> str:
+    """Set Focus/Why lines in an existing section, inserting missing ones after the heading."""
     lines = text.split("\n")
-    start, end = _bounds(lines, "## Intentions")
+    start, end = _bounds(lines, heading)
     for label, value in (("**Focus:**", focus), ("**Why:**", why)):
         new = f"{label} {value}".rstrip()
         idx = next((i for i in range(start + 1, end) if lines[i].startswith(label)), None)
@@ -126,9 +126,26 @@ def set_intentions(text: str, focus: str, why: str) -> str:
     return "\n".join(lines)
 
 
+def set_intentions(text: str, focus: str, why: str) -> str:
+    return _set_focus_why(ensure_section(text, "## Intentions"), "## Intentions", focus, why)
+
+
 _REVIEW = "## Review"
 _NEXT = "### Next Week's Intentions"
 _FILED_RE = re.compile(r"\s*→ \[\[[^\]]*\]\]\s*$")
+
+
+def set_next_intentions(text: str, focus: str, why: str) -> str | None:
+    """Set Focus/Why under '### Next Week's Intentions' inside '## Review'.
+
+    Returns None if the note has no '## Review' yet. A missing Next Week's Intentions heading
+    is appended at the end of the file (the Review is always the last section)."""
+    lines = text.split("\n")
+    if not _bounds(lines, _REVIEW):
+        return None
+    if not _bounds(lines, _NEXT):
+        text = f"{text.rstrip(chr(10))}\n\n{_NEXT}\n"
+    return _set_focus_why(text, _NEXT, focus, why)
 
 
 def replace_review(text: str, review_body: str) -> str:
@@ -203,6 +220,32 @@ def mark_note_filed(text: str, first_line: str, undertaking: str) -> str:
             if lines[a].rstrip() == first_line.rstrip():
                 lines[a] = f"{lines[a].rstrip()} → [[{undertaking}]]"
                 break
+    return "\n".join(lines)
+
+
+def _escape_headings(block: str) -> str:
+    """Escape level-1/2 heading lines so a note can't start a new section of the weekly note."""
+    return "\n".join("\\" + ln if 0 < _level(ln) <= 2 else ln for ln in block.split("\n"))
+
+
+def add_note(text: str, block: str) -> str:
+    """Append a note to '## Notes' (inserted before '## Review' if the section is missing).
+
+    Paragraph notes, and bullets that follow a paragraph, get a blank line before them so they
+    parse as a separate note; consecutive bullets stay together."""
+    block = _escape_headings(block)
+    text = ensure_section(text, "## Notes")
+    lines = text.split("\n")
+    start, end = _bounds(lines, "## Notes")
+    last = start
+    for i in range(start + 1, end):
+        if lines[i].strip():
+            last = i
+    prev = lines[last]
+    in_bullet = prev.startswith("- ") or prev[:1] in (" ", "\t")
+    sep = [] if last == start or (block.startswith("- ") and in_bullet) else [""]
+    after = [""] if last + 1 < len(lines) and lines[last + 1].strip() else []
+    lines[last + 1 : last + 1] = sep + block.split("\n") + after
     return "\n".join(lines)
 
 
