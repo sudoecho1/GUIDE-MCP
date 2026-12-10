@@ -136,15 +136,17 @@ def replace_review(text: str, review_body: str) -> str:
 
     Non-empty Focus/Why under the old Next Week's Intentions carry into the new body."""
     focus, why = read_intentions(text, _NEXT)
-    for label, value in (("**Focus:**", focus), ("**Why:**", why)):
-        if value:
-            review_body = re.sub(
-                rf"^{re.escape(label)}.*$",
-                lambda _m, label=label, value=value: f"{label} {value}",
-                review_body,
-                count=1,
-                flags=re.M,
-            )
+    body_lines = review_body.split("\n")
+    found = _bounds(body_lines, _NEXT)
+    if found:
+        for label, value in (("**Focus:**", focus), ("**Why:**", why)):
+            if not value:
+                continue
+            for i in range(found[0] + 1, found[1]):
+                if body_lines[i].startswith(label):
+                    body_lines[i] = f"{label} {value}"
+                    break
+        review_body = "\n".join(body_lines)
     lines = text.split("\n")
     idx = next((i for i, line in enumerate(lines) if line.rstrip() == _REVIEW), None)
     head = "\n".join(lines[:idx]) if idx is not None else text

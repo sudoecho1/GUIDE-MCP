@@ -47,7 +47,9 @@ def test_log_work_on_legacy_file_keeps_content(notebook):
 def test_new_week_carries_over_previous_intentions(notebook):
     prev = notebook / "Evaluate/Weekly/2026/Week-49-2026-11-30.md"
     prev.parent.mkdir(parents=True)
-    prev.write_text("# Week 49\n\n## Review\n### Next Week's Intentions\n**Focus:** Running\n**Why:** comp\n")
+    prev.write_text(
+        "# Week 49\n\n## Review\n### Next Week's Intentions\n**Focus:** Running\n**Why:** comp\n"
+    )
     server.log_work("X")
     assert read_intentions(read_week(notebook), "## Intentions") == ("Running", "comp")
 
@@ -119,7 +121,8 @@ def test_review_lists_notes_to_file(notebook):
 
 
 def test_file_note_registered():
-    assert "file_note" in registered_tools("weekly") and "file_note" not in registered_tools("daily")
+    assert "file_note" in registered_tools("weekly")
+    assert "file_note" not in registered_tools("daily")
 
 
 def test_goal_mapping_goal_file_then_goal_line(notebook):
@@ -154,3 +157,25 @@ def test_weekly_review_sections(notebook):
 def test_log_week_entry_flattens_undertaking(notebook):
     server.log_work("A\nB", "x")
     assert "[[A B]]" in read_week(notebook)
+
+
+def test_file_note_rejects_path_like_undertaking(notebook):
+    (notebook / "Undertakings/X").mkdir()
+    (notebook / "Undertakings/X/X.md").write_text("# X\n")
+    server.create_undertaking("U1", "d")
+    p = _add_notes(notebook, "- some note\n")
+    before = p.read_text()
+    for bad in ("../X", "a/b", "a\\b", ".."):
+        assert "invalid undertaking name" in server.file_note("some note", bad).lower()
+    assert p.read_text() == before
+
+
+def test_file_note_errors_if_mark_does_not_land(notebook, monkeypatch):
+    server.create_undertaking("U1", "d")
+    p = _add_notes(notebook, "- some note\n")
+    before = p.read_text()
+    u_before = (notebook / "Undertakings/U1/U1.md").read_text()
+    monkeypatch.setattr(server.weekly, "mark_note_filed", lambda t, *a: t)
+    assert "error" in server.file_note("some note", "U1").lower()
+    assert p.read_text() == before
+    assert (notebook / "Undertakings/U1/U1.md").read_text() == u_before

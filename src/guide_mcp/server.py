@@ -1230,6 +1230,8 @@ def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
 
 
 def _undertaking_file(name: str) -> str | None:
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
     for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
         rel = f"{base}/{name}/{name}.md"
         if (NOTEBOOK_PATH / rel).is_file():
@@ -1331,16 +1333,20 @@ def file_note(note: str, undertaking: str) -> str:
     full, filed = notes[hits[0]]
     if filed:
         return f"Note '{firsts[hits[0]]}' is already filed. Nothing written."
+    if not undertaking or "/" in undertaking or "\\" in undertaking or ".." in undertaking:
+        return f"Invalid undertaking name '{undertaking}'. Nothing written."
     target = _undertaking_file(undertaking)
     if not target:
         return f"Undertaking '{undertaking}' not found in Undertakings or Index. Nothing written."
     week_num = weekly.week_monday(_today()).isocalendar()[1]
     block = f"(from Week {week_num:02d}) {full}"
     utext = (NOTEBOOK_PATH / target).read_text(encoding="utf-8")
-    utext = weekly.append_to_section(utext, "## Notes", block)
-    (NOTEBOOK_PATH / target).write_text(utext, encoding="utf-8")
-    text = weekly.mark_note_filed(text, full.split("\n")[0], undertaking)
-    (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
+    new_utext = weekly.append_to_section(utext, "## Notes", block)
+    new_text = weekly.mark_note_filed(text, full.split("\n")[0], undertaking)
+    if new_text == text or new_utext == utext:
+        return "Error: could not mark the note as filed. Nothing written."
+    (NOTEBOOK_PATH / target).write_text(new_utext, encoding="utf-8")
+    (NOTEBOOK_PATH / rel).write_text(new_text, encoding="utf-8")
     return f"Filed note into [[{undertaking}]] ({target}) and marked it in {rel}."
 
 

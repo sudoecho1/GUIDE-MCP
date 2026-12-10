@@ -119,7 +119,11 @@ def test_parse_notes_bullets_paragraphs_and_filed():
     t = new_weekly_note(date(2026, 12, 7)).replace(
         "## Notes\n", "## Notes\n- one\n  more\n- two → [[X]]\n\nloose para\n"
     )
-    assert parse_notes(t) == [("- one\n  more", False), ("- two → [[X]]", True), ("loose para", False)]
+    assert parse_notes(t) == [
+        ("- one\n  more", False),
+        ("- two → [[X]]", True),
+        ("loose para", False),
+    ]
 
 
 def test_mark_note_filed_only_in_notes():
@@ -128,3 +132,16 @@ def test_mark_note_filed_only_in_notes():
     t = mark_note_filed(t, "- database backup", "U1")
     assert "- database backup → [[U1]]" in t and parse_notes(t)[0][1] is True
     assert t.count("→ [[U1]]") == 1
+
+
+def test_replace_review_carry_over_only_in_intentions_section():
+    t = new_weekly_note(date(2026, 12, 7))
+    t = replace_review(t, "## Review\n\n### Next Week's Intentions\n**Focus:**\n**Why:**\n")
+    t = t.replace("**Focus:**\n**Why:**\n", "**Focus:** Running\n**Why:** comp\n")
+    new = (
+        "## Review\n\n### Notes to File\n**Focus:** stray\n\n"
+        "### Next Week's Intentions\n**Focus:**\n**Why:**\n"
+    )
+    t = replace_review(t, new)
+    assert "**Focus:** stray" in t
+    assert read_intentions(t, "### Next Week's Intentions") == ("Running", "comp")
