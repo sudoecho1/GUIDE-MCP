@@ -35,8 +35,8 @@ GUIDE_FOLDERS = {
     "evaluate": "Evaluate",
 }
 
-# Daily note template
-CLAUDE_MD_TEMPLATE = """# GUIDE Notebook
+# Instruction-file template, shared body plus cadence-specific parts
+_CLAUDE_MD_SHARED = """# GUIDE Notebook
 
 This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 
@@ -45,9 +45,7 @@ This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 - `Goals/` — One file per goal. Directional themes with linked undertakings, notes, and history.
 - `Undertakings/` — Active projects. Each folder has a main file matching the project name.
 - `Index/` — Archive. Completed undertakings and old daily notes go here.
-- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
-- `Evaluate/` — Weekly reviews and monthly evaluations.
-
+@@FOLDERS@@
 ## Wikilinks
 
 Notes use `[[wikilinks]]` to connect goals, undertakings, and other files. To make these clickable in VS Code, install the [Foam](https://marketplace.visualstudio.com/items?itemName=foam.foam-vscode) extension. Obsidian supports wikilinks natively.
@@ -56,10 +54,7 @@ Notes use `[[wikilinks]]` to connect goals, undertakings, and other files. To ma
 
 Follow these behavioral rules when assisting the user:
 
-### When creating a daily note
-After creating the note, immediately run `morning_evaluate` and present the results. Ask the user which goal they want to focus on today and why, then update the daily note's Evaluate section with their answer.
-
-### When the user mentions a new project or task
+@@KICKOFF@@### When the user mentions a new project or task
 Suggest creating an undertaking with `create_undertaking`. Always ask which goal it serves before creating it. If no goal fits, ask if they want to add a new goal first.
 
 ### When the user completes an undertaking
@@ -68,10 +63,7 @@ Use `complete_undertaking` to archive it and unlink from goals. Then check if th
 ### When all undertakings under a goal are completed
 Suggest completing the goal with `complete_goal`. This archives the goal file to Index/Goals/ and indexes it with RAG for future reference.
 
-### When it's Friday or the user mentions "end of week" or "weekly review"
-Suggest running `weekly_review`. After generating, highlight the neglected goals and ask if the user wants to fill in next week's intentions.
-
-### When it's the last day of the month or the user mentions "monthly review" or "monthly evaluation"
+@@FRIDAY@@### When it's the last day of the month or the user mentions "monthly review" or "monthly evaluation"
 Suggest running `monthly_evaluation`. After generating, walk through the Goal Evolution section together — for each goal, ask the user: keep, pause, complete, or evolve?
 
 ### When the user wants to add a new goal
@@ -86,16 +78,70 @@ Automatically add relevant tags using `add_tags`. Infer tags from the content �
 ### When the user mentions needing to remember something
 Use `remind_me` immediately — don't ask the user to do it. If they mention a deadline or date, set the due_date. Use `dismiss_reminder` when a reminder is addressed.
 
-### When archiving daily notes
-Use `archive_daily_notes` with the date range. Suggest running a weekly review first if one hasn't been generated for that period.
-
-## Tone
+@@ARCHIVE@@## Tone
 
 - Be concise and action-oriented
 - Don't over-explain the GUIDE methodology — just follow it
 - Use the MCP tools rather than manually editing files when possible
 - When presenting morning_evaluate results, keep it scannable — the user wants to pick a focus in under 2 minutes
 """
+
+_CLAUDE_MD_PARTS = {
+    "daily": {
+        'folders': """- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
+- `Evaluate/` — Weekly reviews and monthly evaluations.
+""",
+        'kickoff': """### When creating a daily note
+After creating the note, immediately run `morning_evaluate` and present the results. Ask the user which goal they want to focus on today and why, then update the daily note's Evaluate section with their answer.
+
+""",
+        'friday': """### When it's Friday or the user mentions "end of week" or "weekly review"
+Suggest running `weekly_review`. After generating, highlight the neglected goals and ask if the user wants to fill in next week's intentions.
+
+""",
+        'archive': """### When archiving daily notes
+Use `archive_daily_notes` with the date range. Suggest running a weekly review first if one hasn't been generated for that period.
+
+""",
+    },
+    "weekly": {
+        'folders': """- `Daily/` — unused in weekly mode.
+- `Evaluate/` — Weekly notes (running log + Friday review) and monthly evaluations.
+""",
+        'kickoff': """### At the first session of a week
+Run `morning_evaluate` and present the results. Ask the user which goal or undertakings they want to focus on this week and why, then save the answer with `set_weekly_focus`. Running it again later in the week is harmless — don't re-ask once the focus is set.
+
+### When working inside an undertaking folder (`Undertakings/X/`)
+Call `log_work("X", "<one-line summary>")` whenever something real happens: a decision, a change, a finished task. Don't ask the user, and don't log every message — keep the summary short.
+
+### When the user says they worked on an undertaking (main chat)
+Call `log_work` with the undertaking name and a one-line summary. Don't ask first.
+
+### When the user shares a loose note about their work
+Add it under `## Notes` in this week's note (via `update_note`) rather than straight into an undertaking. It gets filed during the Friday review.
+
+""",
+        'friday': """### When it's Friday or the user mentions "end of week" or "weekly review"
+Suggest running `weekly_review`. After generating, highlight the neglected goals. For every unfiled note under Notes to File, propose a target undertaking (or "leave") in one list and get a single approval, then call `file_note` for each approved line. Finally, ask for next week's Focus and Why and write them under `### Next Week's Intentions`.
+
+""",
+        'archive': """### When archiving undertakings and goals
+Use `complete_undertaking` and `complete_goal`, which archive to Index and unlink. Don't archive anything else unprompted.
+
+""",
+    },
+}
+
+
+def claude_md_template(cadence: str = "daily") -> str:
+    """Return the instruction-file text for a cadence ("daily" or "weekly")."""
+    text = _CLAUDE_MD_SHARED
+    for key, value in _CLAUDE_MD_PARTS[cadence].items():
+        text = text.replace(f"@@{key.upper()}@@", value)
+    return text
+
+
+CLAUDE_MD_TEMPLATE = claude_md_template("daily")
 
 DAILY_NOTE_TEMPLATE = """# {date}
 
@@ -444,7 +490,7 @@ def generate_period_summary(from_date: str, to_date: str, period_name: str) -> s
 
 
 @_tool("daily", "weekly")
-def initialize_notebook(editor: str = "claude") -> str:
+def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
     Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/ and writes
@@ -452,6 +498,8 @@ def initialize_notebook(editor: str = "claude") -> str:
 
     Args:
         editor: Which editor to configure — claude, copilot, cursor, or windsurf (default: claude)
+        cadence: "daily" (default) or "weekly". Written to GUIDE_CADENCE in the MCP config
+                 and selects the matching instruction template. Existing files are not overwritten.
     """
     # LLM instruction file paths
     llm_configs = {
@@ -481,6 +529,10 @@ def initialize_notebook(editor: str = "claude") -> str:
     if editor not in llm_configs:
         return f"Unknown editor '{editor}'. Supported: {', '.join(llm_configs.keys())}"
 
+    cadence = cadence.lower()
+    if cadence not in ("daily", "weekly"):
+        return f"Unknown cadence '{cadence}'. Supported: daily, weekly"
+
     config = llm_configs[editor]
 
     for folder_name in GUIDE_FOLDERS.values():
@@ -496,7 +548,7 @@ def initialize_notebook(editor: str = "claude") -> str:
     instructions_path = NOTEBOOK_PATH / config["instructions"]
     if not instructions_path.exists():
         instructions_path.parent.mkdir(parents=True, exist_ok=True)
-        instructions_path.write_text(CLAUDE_MD_TEMPLATE, encoding="utf-8")
+        instructions_path.write_text(claude_md_template(cadence), encoding="utf-8")
 
     # Write MCP server config
     # Detect the guide-mcp executable path from the running process
@@ -514,7 +566,8 @@ def initialize_notebook(editor: str = "claude") -> str:
                     "type": "stdio",
                     "command": guide_mcp_bin,
                     "env": {
-                        "GUIDE_NOTEBOOK_PATH": str(NOTEBOOK_PATH)
+                        "GUIDE_NOTEBOOK_PATH": str(NOTEBOOK_PATH),
+                        "GUIDE_CADENCE": cadence,
                     }
                 }
             }
@@ -1376,13 +1429,13 @@ def file_note(note: str, undertaking: str) -> str:
 def weekly_review(week_start: str | None = None) -> str:
     """Run a goal-aware weekly review.
 
-    Analyzes the past 7 days of daily notes and produces a review that shows:
-    - Which goals received focus and how many days each
-    - Completed and incomplete tasks grouped by focus goal
-    - Goals that were neglected (no focus days)
-    - Space for next week's intentions
+    Daily mode: analyzes the past 7 days of daily notes and shows which goals received
+    focus (and how many days), completed and incomplete tasks by focus goal, neglected goals,
+    and space for next week's intentions. Saves to Evaluate/Weekly/.
 
-    Saves to Evaluate/Weekly/.
+    Weekly mode: appends (or replaces) a "## Review" section in the week's note, built from
+    its Worked On log: goal coverage, neglected goals, completed undertakings, notes to file,
+    and next week's intentions.
 
     Args:
         week_start: Monday of the review week in YYYY-MM-DD format.
@@ -1593,8 +1646,10 @@ def _monthly_evaluation_weekly(
 def monthly_evaluation(year: int, month: int) -> str:
     """Run a monthly goal evaluation.
 
-    Reads all weekly reviews from the month and aggregates goal health:
-    - Total focus days per goal across the month
+    Reads all weekly reviews/notes from the month and aggregates goal health:
+    - Daily mode: total focus days per goal across the month
+    - Weekly mode: weeks active per goal (weeks with logged undertaking work), the
+      undertakings touched and completed
     - Weeks each goal was neglected
     - Goal momentum (trending up/down/flat)
     - Prompts for goal evolution (add, pause, complete, reprioritize)
