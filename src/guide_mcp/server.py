@@ -44,7 +44,6 @@ This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 
 - `Goals/` — One file per goal. Directional themes with linked undertakings, notes, and history.
 - `Undertakings/` — Active projects. Each folder has a main file matching the project name.
-- `Index/` — Archive. Completed undertakings and old daily notes go here.
 @@FOLDERS@@
 ## Wikilinks
 
@@ -89,7 +88,8 @@ Use `remind_me` immediately — don't ask the user to do it. If they mention a d
 _CLAUDE_MD_PARTS = {
     "daily": {
         'tags': "",
-        'folders': """- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
+        'folders': """- `Index/` — Archive. Completed undertakings and old daily notes go here.
+- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
 - `Evaluate/` — Weekly reviews and monthly evaluations.
 """,
         'kickoff': """### When creating a daily note
@@ -107,7 +107,8 @@ Use `archive_daily_notes` with the date range. Suggest running a weekly review f
     },
     "weekly": {
         'tags': " Skip the weekly note itself (`Evaluate/Weekly/`): it's a running log, not a topic note.",
-        'folders': """- `Daily/` — unused in weekly mode.
+        'folders': """- `Index/` — Archive. Completed undertakings and goals go here.
+- `Daily/` — unused in weekly mode.
 - `Evaluate/` — Weekly notes (running log + Friday review) and monthly evaluations.
 """,
         'kickoff': """### At the first session of a week

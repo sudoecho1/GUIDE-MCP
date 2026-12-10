@@ -98,9 +98,11 @@ Set `GUIDE_CADENCE=weekly` if a note per day is more ceremony than you want. The
 
 **Kickoff.** At the first session of the week, `morning_evaluate` shows goals, undertakings, and open tasks, then asks for the week's focus. The answer is saved with `set_weekly_focus`. Running it again later is harmless.
 
-**Notes.** Loose notes about your work go under `## Notes` in the week's note.
+**Notes.** Loose notes about your work go under `## Notes` in the week's note via `add_note` (not `update_note`, which appends at the end of the file and so lands inside the Review once one exists). A note is a top-level `- ` bullet with its indented lines, or a paragraph; multi-line notes are kept as written.
 
-**Friday review.** `weekly_review` adds a `## Review` section to the same note: goal coverage, neglected goals, completed undertakings, and notes to file. The LLM proposes a target undertaking (or "leave") for each unfiled note in one list. After you approve, `file_note` copies each note into the undertaking's Notes section and links it from the weekly note. Then fill in next week's Focus and Why.
+**Friday review.** `weekly_review` adds a `## Review` section to the same note: goal coverage, neglected goals, completed undertakings, and notes to file. The LLM proposes a target undertaking (or "leave") for each unfiled note in one list. After you approve, `file_note` copies each note into the undertaking's Notes section and links it from the weekly note. Then next week's Focus and Why are saved with `set_weekly_focus(focus, why, next_week=True)`, which writes them under `### Next Week's Intentions` in the Review. They survive review reruns and become the next week's Intentions when that note is created.
+
+**Late reviews.** If the week has already ended (say, reviewing on Monday), pass last week's Monday as `week_start` to `weekly_review` and `file_note`, and set the new week's focus with plain `set_weekly_focus`.
 
 **Monthly.** `monthly_evaluation` scores each goal by weeks active (weeks where one of its undertakings was worked on) instead of focus days.
 
@@ -109,10 +111,12 @@ Set `GUIDE_CADENCE=weekly` if a note per day is more ceremony than you want. The
 `initialize_notebook` never overwrites existing files, so switching is manual:
 
 1. Add `"GUIDE_CADENCE": "weekly"` to the `env` block of the MCP config and restart the server.
-2. Replace the workflow section of the instruction file (`CLAUDE.md` or equivalent) with the weekly one. `initialize_notebook(cadence="weekly")` in a scratch folder will generate it.
+2. Replace the workflow section of the instruction file (`CLAUDE.md` or equivalent) with the weekly one. `initialize_notebook` writes only into `GUIDE_NOTEBOOK_PATH` and skips existing files, so copy the weekly rules from `_CLAUDE_MD_PARTS["weekly"]` in `src/guide_mcp/server.py`, or generate a full file by running a server with `GUIDE_NOTEBOOK_PATH` set to an empty folder and calling `initialize_notebook(cadence="weekly")` there.
 3. In daily mode, first archive remaining notes with `archive_daily_notes`, since that tool is not available in weekly mode.
 
 Existing weekly review files stay in place; weekly mode appends missing sections rather than rewriting them.
+
+Switching back from weekly to daily is not supported: daily-mode `weekly_review` and `create_review` overwrite the files at the weekly-note path.
 
 ### Wikilinks
 
@@ -152,8 +156,9 @@ Notes use `[[wikilinks]]` to connect goals and undertakings. For clickable links
 | Tool | Description |
 |------|-------------|
 | `log_work` | Log work on an undertaking to this week's note |
-| `set_weekly_focus` | Set this week's Focus and Why |
-| `file_note` | File a note from this week's Notes into an undertaking |
+| `set_weekly_focus` | Set this week's Focus and Why (`next_week=True`: next week's, in the Review) |
+| `add_note` | Add a loose note to this week's Notes |
+| `file_note` | File a note from a week's Notes into an undertaking (`week_start` for past weeks) |
 
 ### Tools by mode
 All other tools are available in both modes. `morning_evaluate`, `weekly_review`, and `monthly_evaluation` exist in both but behave per mode as described above.
@@ -161,7 +166,7 @@ All other tools are available in both modes. `morning_evaluate`, `weekly_review`
 | Mode | Extra tools |
 |------|-------------|
 | `daily` | `create_daily_note`, `archive_daily_notes`, `create_review` |
-| `weekly` | `log_work`, `set_weekly_focus`, `file_note` |
+| `weekly` | `log_work`, `set_weekly_focus`, `add_note`, `file_note` |
 
 ### Search & Index
 | Tool | Description |

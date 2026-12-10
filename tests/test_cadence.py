@@ -1,7 +1,11 @@
 import importlib
+import json
+from pathlib import Path
 
-import guide_mcp.server as server_mod
+import guide_mcp.server as server
 from tests.helpers import registered_tools
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _cadence_with_env(monkeypatch, value):
@@ -10,10 +14,10 @@ def _cadence_with_env(monkeypatch, value):
     else:
         monkeypatch.setenv("GUIDE_CADENCE", value)
     try:
-        return importlib.reload(server_mod).CADENCE
+        return importlib.reload(server).CADENCE
     finally:
         monkeypatch.undo()
-        importlib.reload(server_mod)
+        importlib.reload(server)
 
 
 def test_default_cadence_is_daily(monkeypatch):
@@ -40,33 +44,37 @@ def test_weekly_tool_set():
 
 def test_notebook_fixture(notebook):
     assert (notebook / "Goals").is_dir()
-    assert server_mod.CADENCE == "weekly"
-    assert str(server_mod._today()) == "2026-12-10"
+    assert server.CADENCE == "weekly"
+    assert str(server._today()) == "2026-12-10"
 
 
 # --- Task 7: templates and initialize_notebook(cadence) ---
 
-import json
-from pathlib import Path
-
-import guide_mcp.server as server
-
-FIXTURES = Path(__file__).parent / "fixtures"
-
 
 def test_daily_template_unchanged():
-    assert server.claude_md_template("daily") == (FIXTURES / "claude_md_daily.md").read_text(encoding="utf-8")
+    expected = (FIXTURES / "claude_md_daily.md").read_text(encoding="utf-8")
+    assert server.claude_md_template("daily") == expected
 
 
 def test_weekly_template_rules():
     t = server.claude_md_template("weekly")
-    assert "log_work" in t and "set_weekly_focus" in t and "file_note" in t and "Undertakings/" in t
+    for name in ("log_work", "set_weekly_focus", "file_note", "Undertakings/"):
+        assert name in t
     assert "create_daily_note" not in t and "archive_daily_notes" not in t
-    for shared in ("add_tags", "remind_me", "complete_undertaking", "complete_goal", "monthly_evaluation", "## Tone"):
+    shared_parts = (
+        "add_tags",
+        "remind_me",
+        "complete_undertaking",
+        "complete_goal",
+        "monthly_evaluation",
+        "## Tone",
+    )
+    for shared in shared_parts:
         assert shared in t
     assert "unused in weekly mode" in t
     assert "`add_note`" in t and "next_week=True" in t
     assert "Skip the weekly note itself" in t
+    assert "Completed undertakings and goals go here." in t and "old daily notes" not in t
     assert "pass last week's Monday as `week_start`" in t
 
 
@@ -81,7 +89,8 @@ def test_initialize_default_daily(notebook):
     server.initialize_notebook("claude")
     cfg = json.loads((notebook / ".mcp.json").read_text())
     assert cfg["mcpServers"]["guide-notes"]["env"]["GUIDE_CADENCE"] == "daily"
-    assert (notebook / "CLAUDE.md").read_text() == (FIXTURES / "claude_md_daily.md").read_text(encoding="utf-8")
+    expected = (FIXTURES / "claude_md_daily.md").read_text(encoding="utf-8")
+    assert (notebook / "CLAUDE.md").read_text() == expected
 
 
 def test_initialize_rejects_bad_cadence(notebook):
