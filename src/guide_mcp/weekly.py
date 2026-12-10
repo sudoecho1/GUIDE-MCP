@@ -1,5 +1,6 @@
 """Pure text helpers for the weekly note. No filesystem access."""
 
+import re
 from datetime import date, timedelta
 
 WEEKLY_FOLDER = "Evaluate/Weekly"
@@ -122,4 +123,95 @@ def set_intentions(text: str, focus: str, why: str) -> str:
                 )
             lines.insert(at, new)
             end += 1
+    return "\n".join(lines)
+
+
+_REVIEW = "## Review"
+_NEXT = "### Next Week's Intentions"
+_FILED_RE = re.compile(r"\s*→ \[\[[^\]]*\]\]\s*$")
+
+
+def replace_review(text: str, review_body: str) -> str:
+    """Replace everything from an existing '## Review' to EOF (or append the body).
+
+    Non-empty Focus/Why under the old Next Week's Intentions carry into the new body."""
+    focus, why = read_intentions(text, _NEXT)
+    for label, value in (("**Focus:**", focus), ("**Why:**", why)):
+        if value:
+            review_body = re.sub(
+                rf"^{re.escape(label)}.*$",
+                lambda _m, label=label, value=value: f"{label} {value}",
+                review_body,
+                count=1,
+                flags=re.M,
+            )
+    lines = text.split("\n")
+    idx = next((i for i, line in enumerate(lines) if line.rstrip() == _REVIEW), None)
+    head = "\n".join(lines[:idx]) if idx is not None else text
+    head = head.rstrip("\n")
+    body = review_body if review_body.endswith("\n") else review_body + "\n"
+    return f"{head}\n\n{body}" if head else body
+
+
+def _note_spans(lines: list[str], start: int, end: int) -> list[tuple[int, int]]:
+    """(first, last_exclusive) line spans of the notes between start and end."""
+    spans: list[tuple[int, int]] = []
+    cur: list[int] | None = None  # [first, last_exclusive, is_bullet]
+    for i in range(start, end):
+        line = lines[i]
+        if not line.strip():
+            if cur:
+                spans.append((cur[0], cur[1]))
+            cur = None
+        elif line.startswith("- "):
+            if cur:
+                spans.append((cur[0], cur[1]))
+            cur = [i, i + 1, 1]
+        elif cur and (line[0] in " \t" or not cur[2]):
+            cur[1] = i + 1
+        else:
+            if cur:
+                spans.append((cur[0], cur[1]))
+            cur = [i, i + 1, 0]
+    if cur:
+        spans.append((cur[0], cur[1]))
+    return spans
+
+
+def parse_notes(text: str) -> list[tuple[str, bool]]:
+    lines = text.split("\n")
+    found = _bounds(lines, "## Notes")
+    if not found:
+        return []
+    notes = []
+    for a, b in _note_spans(lines, found[0] + 1, found[1]):
+        notes.append(("\n".join(lines[a:b]), bool(_FILED_RE.search(lines[a]))))
+    return notes
+
+
+def strip_filed_marker(line: str) -> str:
+    return _FILED_RE.sub("", line)
+
+
+def mark_note_filed(text: str, first_line: str, undertaking: str) -> str:
+    lines = text.split("\n")
+    found = _bounds(lines, "## Notes")
+    if found:
+        for a, _b in _note_spans(lines, found[0] + 1, found[1]):
+            if lines[a].rstrip() == first_line.rstrip():
+                lines[a] = f"{lines[a].rstrip()} → [[{undertaking}]]"
+                break
+    return "\n".join(lines)
+
+
+def append_to_section(text: str, heading: str, block: str) -> str:
+    """Insert block after the last non-blank line of a section (heading added at EOF if absent)."""
+    text = ensure_section(text, heading)
+    lines = text.split("\n")
+    start, end = _bounds(lines, heading)
+    last = start
+    for i in range(start + 1, end):
+        if lines[i].strip():
+            last = i
+    lines[last + 1 : last + 1] = block.split("\n")
     return "\n".join(lines)

@@ -68,3 +68,89 @@ def test_user_text_is_flattened(notebook):
 def test_weekly_tools_registered():
     assert {"log_work", "set_weekly_focus"} <= registered_tools("weekly")
     assert not {"log_work", "set_weekly_focus"} & registered_tools("daily")
+
+
+def _add_notes(notebook, body):
+    p = notebook / WEEK
+    server._load_or_create_week_note()
+    p.write_text(p.read_text().replace("## Notes\n", "## Notes\n" + body))
+    return p
+
+
+def test_file_note_appends_and_marks(notebook):
+    server.create_undertaking("U1", "d")
+    p = _add_notes(notebook, "- back up database first\n")
+    server.file_note("back up database", "U1")
+    u = (notebook / "Undertakings/U1/U1.md").read_text()
+    assert "(from Week 50) - back up database first" in u
+    assert "- back up database first → [[U1]]" in p.read_text()
+    assert "already filed" in server.file_note("back up database", "U1")
+
+
+def test_file_note_errors_write_nothing(notebook):
+    server.create_undertaking("U1", "d")
+    p = _add_notes(notebook, "- alpha one\n- alpha two\n")
+    before = p.read_text()
+    u_before = (notebook / "Undertakings/U1/U1.md").read_text()
+    assert "ambiguous" in server.file_note("alpha", "U1").lower()
+    assert "not found" in server.file_note("alpha one", "Nope").lower()
+    assert "not found" in server.file_note("zzz", "U1").lower()
+    assert p.read_text() == before
+    assert (notebook / "Undertakings/U1/U1.md").read_text() == u_before
+
+
+def test_file_note_exact_wins_and_adds_missing_notes_section(notebook):
+    server.create_undertaking("U1", "d")
+    u = notebook / "Undertakings/U1/U1.md"
+    u.write_text("# U1\n\nbody\n")
+    p = _add_notes(notebook, "- alpha\n- alpha two\n")
+    server.file_note("- alpha", "U1")
+    assert "## Notes\n" in u.read_text() and "(from Week 50) - alpha" in u.read_text()
+    assert "- alpha → [[U1]]" in p.read_text() and "- alpha two\n" in p.read_text()
+
+
+def test_review_lists_notes_to_file(notebook):
+    server.create_undertaking("U1", "d")
+    p = _add_notes(notebook, "- re [[U1]]: idea\n- stray thought\n")
+    server.weekly_review()
+    review = p.read_text().split("## Review")[1]
+    files = review.split("### Notes to File")[1]
+    assert "[[U1]]" in files and "Unassigned" in files and "stray thought" in files
+
+
+def test_file_note_registered():
+    assert "file_note" in registered_tools("weekly") and "file_note" not in registered_tools("daily")
+
+
+def test_goal_mapping_goal_file_then_goal_line(notebook):
+    server.add_goal("Homelab", "d")
+    server.add_goal("Fitness", "d")
+    server.create_undertaking("Active U", "d")
+    server.update_goal("Homelab", add_undertaking="Active U")
+    server.create_undertaking("Done U", "d", goal="Fitness")
+    server.complete_undertaking("Done U")
+    goals = server._list_all_goals()
+    assert server._goals_for_undertaking("Active U", goals) == ["Homelab"]
+    assert server._goals_for_undertaking("Done U", goals) == ["Fitness"]
+    assert server._goals_for_undertaking("Nope", goals) == []
+
+
+def test_weekly_review_sections(notebook):
+    server.add_goal("Homelab", "d")
+    server.add_goal("Fitness", "d")
+    server.create_undertaking("U1", "d", goal="Homelab")
+    server.log_work("Loose", "misc")
+    out = read_week(notebook)
+    server.weekly_review()
+    text = read_week(notebook)
+    review = text[text.index("## Review") :]
+    for h in ("Goal Coverage", "Neglected Goals", "Completed This Week", "Next Week's Intentions"):
+        assert h in review
+    assert "[[U1]]" in review and "Fitness" in review.split("Neglected Goals")[1]
+    assert "No goal" in review and "[[Loose]]" in review
+    assert text[: text.index("## Review")].rstrip() == out.rstrip()
+
+
+def test_log_week_entry_flattens_undertaking(notebook):
+    server.log_work("A\nB", "x")
+    assert "[[A B]]" in read_week(notebook)

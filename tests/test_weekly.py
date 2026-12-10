@@ -2,6 +2,9 @@ from datetime import date
 
 from guide_mcp.weekly import (
     add_work_entry,
+    mark_note_filed,
+    parse_notes,
+    replace_review,
     ensure_section,
     new_weekly_note,
     parse_worked_on,
@@ -100,3 +103,28 @@ def test_ensure_section_adds_blank_line_before_review():
 
     out = ensure_section("# W\ntext\n## Review\nx\n", "## Worked On")
     assert out == "# W\ntext\n\n## Worked On\n\n## Review\nx\n"
+
+
+def test_replace_review_appends_then_replaces_keeping_intentions():
+    t = new_weekly_note(date(2026, 12, 7))
+    t = replace_review(t, "## Review\n\nv1\n\n### Next Week's Intentions\n**Focus:**\n**Why:**\n")
+    t = t.replace("**Focus:**\n**Why:**\n", "**Focus:** Running\n**Why:** comp\n")  # user types
+    t = replace_review(t, "## Review\n\nv2\n\n### Next Week's Intentions\n**Focus:**\n**Why:**\n")
+    assert "v1" not in t and "v2" in t and t.count("## Review") == 1
+    assert read_intentions(t, "### Next Week's Intentions") == ("Running", "comp")
+    assert t.startswith("# Week 50")
+
+
+def test_parse_notes_bullets_paragraphs_and_filed():
+    t = new_weekly_note(date(2026, 12, 7)).replace(
+        "## Notes\n", "## Notes\n- one\n  more\n- two → [[X]]\n\nloose para\n"
+    )
+    assert parse_notes(t) == [("- one\n  more", False), ("- two → [[X]]", True), ("loose para", False)]
+
+
+def test_mark_note_filed_only_in_notes():
+    t = new_weekly_note(date(2026, 12, 7)).replace("## Notes\n", "## Notes\n- database backup\n")
+    t = t.replace("## Worked On\n", "## Worked On\n- database backup\n")
+    t = mark_note_filed(t, "- database backup", "U1")
+    assert "- database backup → [[U1]]" in t and parse_notes(t)[0][1] is True
+    assert t.count("→ [[U1]]") == 1

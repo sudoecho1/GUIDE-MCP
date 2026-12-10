@@ -824,7 +824,7 @@ def _load_or_create_week_note(monday: date | None = None) -> tuple[str, str]:
 def _log_week_entry(undertaking: str, note: str) -> str:
     """Append a Worked On entry to this week's note; returns the note's relpath."""
     rel, text = _load_or_create_week_note()
-    text = weekly.add_work_entry(text, undertaking, _flatten(note) or "worked on")
+    text = weekly.add_work_entry(text, _flatten(undertaking), _flatten(note) or "worked on")
     (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
     return rel
 
@@ -1213,6 +1213,137 @@ def create_review(from_date: str, to_date: str, review_name: str | None = None) 
     return f"Created review: {path}"
 
 
+def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
+    """Goals listing the undertaking; else the first link on its '**Goal:**' line; else []."""
+    found = [g["name"] for g in goals if name in g["undertakings"]]
+    if found:
+        return found
+    for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
+        path = NOTEBOOK_PATH / base / name / f"{name}.md"
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").split("\n"):
+                if line.startswith("**Goal:**"):
+                    m = re.search(r"\[\[([^\]|]+)", line)
+                    return [m.group(1)] if m else []
+            return []
+    return []
+
+
+def _undertaking_file(name: str) -> str | None:
+    for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
+        rel = f"{base}/{name}/{name}.md"
+        if (NOTEBOOK_PATH / rel).is_file():
+            return rel
+    return None
+
+
+def _weekly_review_weekly(monday: date) -> str:
+    rel, text = _load_or_create_week_note(monday)
+    worked = weekly.parse_worked_on(text)
+    goals = _list_all_goals()
+    active = [g["name"] for g in goals if g.get("status", "Active") == "Active"]
+
+    by_goal: dict[str, list[str]] = {}
+    no_goal: list[str] = []
+    for u in worked:
+        mapped = _goals_for_undertaking(u, goals)
+        for gname in mapped:
+            by_goal.setdefault(gname, []).append(u)
+        if not mapped:
+            no_goal.append(u)
+
+    def line(u: str) -> str:
+        return f"- [[{u}]] — {worked[u]}"
+
+    body = "## Review\n\n### Goal Coverage\n"
+    shown = False
+    for gname in active + [g for g in by_goal if g not in active]:
+        if gname in by_goal:
+            shown = True
+            label = gname if gname in active else f"{gname} (not active)"
+            body += f"\n**{label}**\n" + "\n".join(line(u) for u in by_goal[gname]) + "\n"
+    if no_goal:
+        shown = True
+        body += "\n**No goal**\n" + "\n".join(line(u) for u in no_goal) + "\n"
+    if not shown:
+        body += "\n_No work logged this week._\n"
+
+    neglected = [g for g in active if g not in by_goal]
+    body += "\n### Neglected Goals\n"
+    body += "".join(f"- {g}\n" for g in neglected) if neglected else "None.\n"
+
+    done = [u for u, n in worked.items() if "completed ✅" in n]
+    body += "\n### Completed This Week\n"
+    body += "".join(f"- [[{u}]] ✅\n" for u in done) if done else "None.\n"
+
+    unfiled = [n for n, filed in weekly.parse_notes(text) if not filed]
+    if unfiled:
+        groups: dict[str, list[str]] = {}
+        unassigned: list[str] = []
+        for n in unfiled:
+            target = next(
+                (
+                    m.group(1).strip()
+                    for m in re.finditer(r"\[\[([^\]|]+)", n)
+                    if _undertaking_file(m.group(1).strip())
+                ),
+                None,
+            )
+            if target:
+                groups.setdefault(target, []).append(n)
+            else:
+                unassigned.append(n)
+        body += "\n### Notes to File\n"
+        for target, notes in groups.items():
+            body += f"\n#### [[{target}]]\n" + "\n".join(notes) + "\n"
+        if unassigned:
+            body += "\n#### Unassigned\n" + "\n".join(unassigned) + "\n"
+
+    body += f"\n{weekly._NEXT}\n**Focus:**\n**Why:**\n\nGenerated: {_today().isoformat()}\n"
+    (NOTEBOOK_PATH / rel).write_text(weekly.replace_review(text, body), encoding="utf-8")
+    final = (NOTEBOOK_PATH / rel).read_text(encoding="utf-8")
+    return f"Updated weekly review: {rel}\n\n{final[final.index('## Review'):]}"
+
+
+@_tool("weekly")
+def file_note(note: str, undertaking: str) -> str:
+    """File a note from this week's Notes into an undertaking's Notes section.
+
+    The note is matched by its first line (exact, else a unique substring). Its text is
+    appended to the undertaking's Notes with a "(from Week NN)" prefix, and the weekly note's
+    line is marked with a link to the undertaking.
+
+    Args:
+        note: Exact first line, or a unique substring of it, of a note in this week's Notes
+        undertaking: Name of the undertaking to file it into
+    """
+    rel, text = _load_or_create_week_note()
+    notes = weekly.parse_notes(text)
+    firsts = [weekly.strip_filed_marker(n.split("\n")[0]) for n, _ in notes]
+    hits = [i for i, f in enumerate(firsts) if f.strip() == note.strip()]
+    if not hits:
+        hits = [i for i, f in enumerate(firsts) if note.strip() and note.strip() in f]
+    if not hits:
+        return f"Note not found in this week's Notes: '{note}'. Nothing written."
+    if len(hits) > 1:
+        options = "; ".join(f"'{firsts[i]}'" for i in hits)
+        return f"Note '{note}' is ambiguous ({len(hits)} matches): {options}. Nothing written."
+    full, filed = notes[hits[0]]
+    if filed:
+        return f"Note '{firsts[hits[0]]}' is already filed. Nothing written."
+    target = _undertaking_file(undertaking)
+    if not target:
+        return f"Undertaking '{undertaking}' not found in Undertakings or Index. Nothing written."
+    week_num = weekly.week_monday(_today()).isocalendar()[1]
+    block = f"(from Week {week_num:02d}) {full}"
+    utext = (NOTEBOOK_PATH / target).read_text(encoding="utf-8")
+    utext = weekly.append_to_section(utext, "## Notes", block)
+    (NOTEBOOK_PATH / target).write_text(utext, encoding="utf-8")
+    text = weekly.mark_note_filed(text, full.split("\n")[0], undertaking)
+    (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
+    return f"Filed note into [[{undertaking}]] ({target}) and marked it in {rel}."
+
+
 @_tool("daily", "weekly")
 def weekly_review(week_start: str | None = None) -> str:
     """Run a goal-aware weekly review.
@@ -1229,6 +1360,9 @@ def weekly_review(week_start: str | None = None) -> str:
         week_start: Monday of the review week in YYYY-MM-DD format.
                     Defaults to the most recent Monday.
     """
+    if CADENCE == "weekly":
+        target = parse_date(week_start).date() if week_start else _today()
+        return _weekly_review_weekly(weekly.week_monday(target))
     if week_start:
         monday = parse_date(week_start)
     else:
