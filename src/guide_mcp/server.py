@@ -1513,6 +1513,82 @@ def weekly_review(week_start: str | None = None) -> str:
     return f"Created weekly review: {path}\n\n{out}"
 
 
+def _monthly_evaluation_weekly(
+    year: int, month: int, month_name: str, weekly_notes: list[tuple[str, str]]
+) -> str:
+    """Weekly-mode monthly evaluation: goal health by weeks active."""
+    total = len(weekly_notes)
+    all_goals = _list_all_goals()
+    active_goals = _goals_by_status().get("Active", [])
+    active_names = [g["name"] for g in active_goals]
+
+    weeks_active: dict[str, int] = {}
+    touched: dict[str, set[str]] = {}
+    completed: dict[str, set[str]] = {}
+    for _name, text in weekly_notes:
+        seen: set[str] = set()
+        for u, note in weekly.parse_worked_on(text).items():
+            for gname in _goals_for_undertaking(u, all_goals):
+                seen.add(gname)
+                touched.setdefault(gname, set()).add(u)
+                if "completed ✅" in note:
+                    completed.setdefault(gname, set()).add(u)
+        for gname in seen:
+            weeks_active[gname] = weeks_active.get(gname, 0) + 1
+
+    out = f"# {month_name} {year} — Monthly Evaluation\n\n"
+    out += f"**Weekly notes this month:** {total}\n\n"
+    out += "## Goal Health\n\n"
+    out += "| Goal | Weeks Active | % of Weeks | Undertakings | Completed | Health |\n"
+    out += "|------|--------------|------------|--------------|-----------|--------|\n"
+    for g in active_names:
+        weeks = weeks_active.get(g, 0)
+        pct = (weeks / total * 100) if total > 0 else 0
+        if weeks == 0:
+            health = "Neglected"
+        elif pct < 25:
+            health = "Low"
+        elif pct < 50:
+            health = "Moderate"
+        else:
+            health = "Strong"
+        out += (
+            f"| {g} | {weeks} | {pct:.0f}% | {len(touched.get(g, ()))} "
+            f"| {len(completed.get(g, ()))} | {health} |\n"
+        )
+    out += "\n"
+
+    neglected = [g for g in active_names if weeks_active.get(g, 0) == 0]
+    if neglected:
+        out += "## Neglected Goals\n\n"
+        out += "These goals received zero attention this month. Consider whether to:\n"
+        out += "- **Recommit** — schedule specific work\n"
+        out += "- **Pause** — move to Paused if not a priority right now\n"
+        out += "- **Remove** — complete or drop if no longer relevant\n\n"
+        for g in neglected:
+            out += f"- **{g}** — \n"
+        out += "\n"
+
+    out += "## Goal Evolution\n\n"
+    out += "Review each active goal and decide:\n\n"
+    for goal in active_goals:
+        out += f"### {goal['name']}\n"
+        out += f"{goal['description']}\n"
+        out += f"- Weeks active: {weeks_active.get(goal['name'], 0)}/{total}\n"
+        if goal["undertakings"]:
+            out += f"- Undertakings: {', '.join(goal['undertakings'])}\n"
+        out += "- **Action:** *(keep / pause / complete / evolve)*\n\n"
+
+    out += "## New Goals to Consider\n\n"
+    out += "- \n\n"
+    out += "---\n\n"
+    out += f"Generated: {format_date(datetime.now())}\n"
+
+    path = f"{GUIDE_FOLDERS['evaluate']}/Monthly/{year}/{month:02d}-{month_name}.md"
+    _write_note(path, out)
+    return f"Created monthly evaluation: {path}\n\n{out}"
+
+
 @_tool("daily", "weekly")
 def monthly_evaluation(year: int, month: int) -> str:
     """Run a monthly goal evaluation.
@@ -1545,6 +1621,9 @@ def monthly_evaluation(year: int, month: int) -> str:
                     week_date = parse_date(match.group(2))
                     if week_date.month == month or (week_date + timedelta(days=6)).month == month:
                         weekly_reviews.append((f.name, f.read_text(encoding="utf-8")))
+
+    if CADENCE == "weekly":
+        return _monthly_evaluation_weekly(year, month, month_name, weekly_reviews)
 
     # Also gather daily notes for the full month to get raw data
     first_day = f"{year}-{month:02d}-01"

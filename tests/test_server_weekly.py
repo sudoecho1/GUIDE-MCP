@@ -246,3 +246,109 @@ def test_daily_morning_evaluate_output_identical(notebook, monkeypatch):
     server.remind_me("Call mom")
     expected = DAILY_GOLDEN.replace("@TODAY@", datetime.now().strftime("%Y-%m-%d"))
     assert server.morning_evaluate() == expected
+
+
+def _setup_monthly_daily(notebook):
+    server.add_goal("Homelab", "Keep it running")
+    server.add_goal("Fitness", "Stay fit")
+    server.create_undertaking("Alpha", "a", goal="Homelab")
+    for day in ("2026-12-01", "2026-12-02", "2026-12-03"):
+        (notebook / f"Daily/{day}.md").write_text(
+            f"# {day}\n\n## Evaluate\n**Focus:** [[Homelab]]\n**Why:** because\n\n"
+            "## Tasks\n- [x] one\n- [ ] two\n"
+        )
+
+
+def test_daily_monthly_evaluation_output_identical(notebook, monkeypatch):
+    from datetime import datetime
+
+    monkeypatch.setattr(server, "CADENCE", "daily")
+    _setup_monthly_daily(notebook)
+    out = server.monthly_evaluation(2026, 12)
+    expected = MONTHLY_DAILY_GOLDEN.replace("@TODAY@", datetime.now().strftime("%Y-%m-%d"))
+    assert out == expected
+
+
+def test_monthly_weekly_mode(notebook, monkeypatch):
+    import re
+
+    server.add_goal("Homelab", "d")
+    server.add_goal("Fitness", "d")
+    server.create_undertaking("U1", "d", goal="Homelab")
+    for d in (date(2026, 12, 1), date(2026, 12, 8)):  # weeks 49 and 50
+        monkeypatch.setattr(server, "_today", lambda d=d: d)
+        server.log_work("U1", "w")
+    legacy = notebook / "Evaluate/Weekly/2026/Week-51-2026-12-14.md"
+    legacy.write_text("# Week 51 Review\n\n## Goal Coverage\nold\n")
+    out = server.monthly_evaluation(2026, 12)
+    assert "**Weekly notes this month:** 3" in out
+    assert "| Goal | Weeks Active | % of Weeks | Undertakings | Completed | Health |" in out
+    assert re.search(r"\| Homelab \| 2 \| 67% \| 1 \| 0 \| Strong \|", out)
+    assert re.search(r"\| Fitness \| 0 \| 0% \|.*Neglected", out)
+    assert "- Weeks active: 2/3" in out
+    assert "- Weeks active: 0/3" in out
+    assert "Focus days" not in out
+    assert (notebook / "Evaluate/Monthly/2026/12-December.md").exists()
+
+
+def test_monthly_weekly_completed_count(notebook, monkeypatch):
+    import re
+
+    server.add_goal("Homelab", "d")
+    server.create_undertaking("U1", "d", goal="Homelab")
+    server.complete_undertaking("U1")
+    out = server.monthly_evaluation(2026, 12)
+    assert re.search(r"\| Homelab \| 1 \| 100% \| 1 \| 1 \| Strong \|", out)
+
+
+MONTHLY_DAILY_GOLDEN = """Created monthly evaluation: Evaluate/Monthly/2026/12-December.md
+
+# December 2026 — Monthly Evaluation
+
+**Daily notes this month:** 3
+**Weekly reviews found:** 0
+
+## Goal Health
+
+| Goal | Focus Days | % of Month | Tasks Done | Health |
+|------|-----------|------------|------------|--------|
+| Fitness | 0 | 0% | 0 | Neglected |
+| Homelab | 3 | 100% | 3 | Strong |
+
+## Neglected Goals
+
+These goals received zero focus this month. Consider whether to:
+- **Recommit** — schedule specific days/tasks
+- **Pause** — move to Paused if not a priority right now
+- **Remove** — complete or drop if no longer relevant
+
+- **Fitness** — 
+
+## Strong Goals
+
+These goals received consistent attention:
+- **Homelab** — 3 days focused
+
+## Goal Evolution
+
+Review each active goal and decide:
+
+### Fitness
+Stay fit
+- Focus days: 0/3
+- **Action:** *(keep / pause / complete / evolve)*
+
+### Homelab
+Keep it running
+- Focus days: 3/3
+- Undertakings: Alpha
+- **Action:** *(keep / pause / complete / evolve)*
+
+## New Goals to Consider
+
+- 
+
+---
+
+Generated: @TODAY@
+"""
