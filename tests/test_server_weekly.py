@@ -179,3 +179,70 @@ def test_file_note_errors_if_mark_does_not_land(notebook, monkeypatch):
     assert "error" in server.file_note("some note", "U1").lower()
     assert p.read_text() == before
     assert (notebook / "Undertakings/U1/U1.md").read_text() == u_before
+
+
+def test_kickoff_creates_note_and_prompts(notebook):
+    server.add_goal("Homelab", "d")
+    out = server.morning_evaluate()
+    assert (notebook / "Evaluate/Weekly/2026/Week-50-2026-12-07.md").exists()
+    assert "set_weekly_focus" in out
+    assert out.startswith("# Weekly Kickoff")
+    assert "**Week note:** Evaluate/Weekly/2026/Week-50-2026-12-07.md" in out
+
+
+def test_kickoff_shows_focus_once_set(notebook):
+    server.add_goal("Homelab", "d")
+    server.set_weekly_focus("Homelab", "backlog")
+    out = server.morning_evaluate()
+    assert "set_weekly_focus" not in out and "Homelab — backlog" in out
+
+
+def test_kickoff_focus_without_why_has_no_dash(notebook):
+    server.add_goal("Homelab", "d")
+    server.set_weekly_focus("Homelab")
+    out = server.morning_evaluate()
+    assert out.rstrip().endswith("**This week's focus:** Homelab")
+
+
+def test_kickoff_daily_mode_unchanged(notebook, monkeypatch):
+    monkeypatch.setattr(server, "CADENCE", "daily")
+    server.add_goal("Homelab", "d")
+    out = server.morning_evaluate()
+    assert out.startswith("# Morning Evaluate") and not (notebook / "Evaluate/Weekly").exists()
+
+
+DAILY_GOLDEN = """# Morning Evaluate
+
+**Date:** @TODAY@
+
+## Reminders
+- Pay bill *(overdue since 2000-01-01)*
+- Call mom
+
+## Homelab
+Keep it running
+
+### Alpha
+**Open tasks:** 2
+- [ ] first
+- [ ] second
+
+### Beta
+*No open tasks.*
+"""
+
+
+def test_daily_morning_evaluate_output_identical(notebook, monkeypatch):
+    from datetime import datetime
+
+    monkeypatch.setattr(server, "CADENCE", "daily")
+    server.add_goal("Homelab", "Keep it running")
+    server.create_undertaking("Alpha", "a", goal="Homelab")
+    server.create_undertaking("Beta", "b", goal="Homelab")
+    alpha = notebook / "Undertakings/Alpha/Alpha.md"
+    alpha.write_text("# Alpha\n\n- [ ] first\n- [x] done\n- [ ] second\n")
+    (notebook / "Undertakings/Beta/Beta.md").write_text("# Beta\n\n- [x] done\n")
+    server.remind_me("Pay bill", "2000-01-01")
+    server.remind_me("Call mom")
+    expected = DAILY_GOLDEN.replace("@TODAY@", datetime.now().strftime("%Y-%m-%d"))
+    assert server.morning_evaluate() == expected

@@ -719,21 +719,11 @@ def dismiss_reminder(text: str) -> str:
     return f"Dismissed reminder(s): {removed}"
 
 
-@_tool("daily", "weekly")
-def morning_evaluate() -> str:
-    """Run the morning Evaluate ritual.
-
-    Reads all active goals and their linked undertakings, returning a structured
-    summary with open tasks. Use this to decide your focus for the day.
-    """
+def _evaluate_body(today: str) -> list[str]:
+    """Reminders plus goals/undertakings/open tasks, shared by both cadences."""
     sections = _goals_by_status()
     active_goals = sections.get("Active", [])
-
-    if not active_goals:
-        return "No active goals found. Add goals with the add_goal tool."
-
-    today = format_date(datetime.now())
-    lines = ["# Morning Evaluate", "", f"**Date:** {today}", ""]
+    lines: list[str] = []
 
     # Surface due/overdue reminders at the top
     reminders = [r for r in _read_reminders() if not r["done"]]
@@ -784,6 +774,38 @@ def morning_evaluate() -> str:
                 lines.append("*No open tasks.*")
             lines.append("")
 
+    return lines
+
+
+@_tool("daily", "weekly")
+def morning_evaluate() -> str:
+    """Run the morning Evaluate ritual (the weekly kickoff in weekly mode).
+
+    Reads all active goals and their linked undertakings, returning a structured
+    summary with open tasks. Use this to decide your focus for the day or week.
+    """
+    if not _goals_by_status().get("Active", []):
+        return "No active goals found. Add goals with the add_goal tool."
+
+    if CADENCE == "weekly":
+        rel, text = _load_or_create_week_note()
+        today = format_date(datetime.combine(_today(), datetime.min.time()))
+        lines = ["# Weekly Kickoff", "", f"**Date:** {today}", f"**Week note:** {rel}", ""]
+        lines += _evaluate_body(today)
+        focus, why = weekly.read_intentions(text, "## Intentions")
+        if focus:
+            lines.append(f"**This week's focus:** {focus}" + (f" — {why}" if why else ""))
+        else:
+            lines += [
+                "## This Week's Focus",
+                "No focus set yet. Which goal or undertakings will you focus on this week, "
+                "and why? Save with set_weekly_focus.",
+            ]
+        return "\n".join(lines)
+
+    today = format_date(datetime.now())
+    lines = ["# Morning Evaluate", "", f"**Date:** {today}", ""]
+    lines += _evaluate_body(today)
     return "\n".join(lines)
 
 
