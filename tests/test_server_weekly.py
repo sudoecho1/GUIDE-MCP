@@ -490,3 +490,54 @@ def test_initialize_existing_files_reports_cadence_not_applied(notebook):
 def test_initialize_fresh_has_no_cadence_warning(notebook):
     out = server.initialize_notebook("claude", cadence="weekly")
     assert "already exist" not in out
+
+
+def test_full_week_flow(notebook, monkeypatch):
+    server.add_goal("Homelab", "Keep it running")
+    server.add_goal("Fitness", "Stay fit")
+    server.create_undertaking("NAS Upgrade", "swap disks", goal="Homelab")
+    out = server.morning_evaluate()
+    assert out.startswith("# Weekly Kickoff") and "set_weekly_focus" in out
+    server.set_weekly_focus("Homelab", "disks are failing")
+    server.log_work("NAS Upgrade", "ordered drives")
+    server.add_note("- check SMART data on [[NAS Upgrade]]")
+    server.add_tags(WEEK, "weekly, homelab")
+    server.weekly_review()
+    server.add_note("- late: label the cables")
+    server.weekly_review()
+
+    text = read_week(notebook)
+    head, review = text.split("\n## Review\n")
+    assert "- late: label the cables" in head.split("## Notes")[1]
+    files = review.split("### Notes to File")[1]
+    assert "late: label the cables" in files and "check SMART data" in files
+    assert "Tags:" not in files
+    assert "Fitness" in review.split("### Neglected Goals")[1]
+    assert parse_worked_on(text)["NAS Upgrade"] == "started; ordered drives"
+
+    assert "Filed note" in server.file_note("label the cables", "NAS Upgrade")
+    u = (notebook / "Undertakings/NAS Upgrade/NAS Upgrade.md").read_text()
+    assert "- (from Week 50) late: label the cables" in u
+    assert "Set next week's focus" in server.set_weekly_focus(
+        "Fitness", "neglected", next_week=True
+    )
+    server.weekly_review()
+    text = read_week(notebook)
+    assert read_intentions(text, "### Next Week's Intentions") == ("Fitness", "neglected")
+    assert read_intentions(text, "## Intentions") == ("Homelab", "disks are failing")
+    assert "- late: label the cables → [[NAS Upgrade]]" in text
+    files = text.split("### Notes to File")[1]
+    assert "label the cables" not in files and "check SMART data" in files
+
+    monkeypatch.setattr(server, "_today", lambda: date(2026, 12, 15))
+    out = server.morning_evaluate()
+    nxt = "Evaluate/Weekly/2026/Week-51-2026-12-14.md"
+    assert f"**Week note:** {nxt}" in out
+    assert "**This week's focus:** Fitness — neglected" in out
+    server.complete_undertaking("NAS Upgrade")
+    assert parse_worked_on((notebook / nxt).read_text()) == {"NAS Upgrade": "completed ✅"}
+
+    out = server.monthly_evaluation(2026, 12)
+    assert "**Weekly notes this month:** 2" in out
+    assert "| Homelab | 2 | 100% | 1 | 1 | Strong |" in out
+    assert "| Fitness | 0 | 0% | 0 | 0 | Neglected |" in out
