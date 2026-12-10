@@ -93,3 +93,10 @@ def test_set_intentions_replaces_and_adds_missing():
 
 def test_read_intentions_absent():
     assert read_intentions("# x\n", "## Intentions") == ("", "")
+
+
+def test_ensure_section_adds_blank_line_before_review():
+    from guide_mcp.weekly import ensure_section
+
+    out = ensure_section("# W\ntext\n## Review\nx\n", "## Worked On")
+    assert out == "# W\ntext\n\n## Worked On\n\n## Review\nx\n"

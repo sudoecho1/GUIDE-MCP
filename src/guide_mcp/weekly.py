@@ -54,7 +54,8 @@ def ensure_section(text: str, heading: str) -> str:
     review = _bounds(lines, "## Review")
     if review:
         i = review[0]
-        return "\n".join(lines[:i] + [heading, ""] + lines[i:])
+        pad = [""] if i > 0 and lines[i - 1].strip() else []
+        return "\n".join(lines[:i] + pad + [heading, ""] + lines[i:])
     base = text.rstrip("\n")
     return f"{base}\n\n{heading}\n" if base else f"{heading}\n"
 

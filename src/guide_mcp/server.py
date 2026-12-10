@@ -6,10 +6,11 @@ import os
 import re
 import shutil
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from fastmcp import FastMCP
 
+from guide_mcp import weekly
 
 # Configuration
 NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documents" / "MyNotebook")))
@@ -786,6 +787,48 @@ def morning_evaluate() -> str:
     return "\n".join(lines)
 
 
+# --- Weekly note helpers ---
+
+
+def _flatten(text: str) -> str:
+    """Collapse newlines so user text stays on one line of the weekly note."""
+    return re.sub(r"[\r\n]+", " ", text).strip()
+
+
+def _week_note_path(monday: date | None = None) -> str:
+    return weekly.weekly_note_relpath(monday or weekly.week_monday(_today()))
+
+
+def _load_or_create_week_note(monday: date | None = None) -> tuple[str, str]:
+    """Return (relpath, text) of the week's note, creating it if missing.
+
+    A new note carries over Focus/Why from the previous week's Next Week's Intentions.
+    """
+    monday = monday or weekly.week_monday(_today())
+    rel = _week_note_path(monday)
+    full = NOTEBOOK_PATH / rel
+    if full.exists():
+        return rel, full.read_text(encoding="utf-8")
+    focus = why = ""
+    prev = NOTEBOOK_PATH / weekly.weekly_note_relpath(monday - timedelta(days=7))
+    if prev.exists():
+        focus, why = weekly.read_intentions(
+            prev.read_text(encoding="utf-8"), "### Next Week's Intentions"
+        )
+    text = weekly.new_weekly_note(monday, focus, why)
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text(text, encoding="utf-8")
+    return rel, text
+
+
+def _log_week_entry(undertaking: str, note: str) -> str:
+    """Append a Worked On entry to this week's note; returns the note's relpath."""
+    rel, text = _load_or_create_week_note()
+    text = weekly.add_work_entry(text, undertaking, _flatten(note) or "worked on")
+    (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
+    return rel
+
+
 @_tool("daily", "weekly")
 def create_undertaking(name: str, description: str, goal: str | None = None, tags: str | None = None) -> str:
     """Create a new undertaking with a README.
@@ -827,7 +870,10 @@ def create_undertaking(name: str, description: str, goal: str | None = None, tag
             g["undertakings"].append(name)
             _write_goal(g)
 
-    return f"Created undertaking: {readme_path}"
+    msg = f"Created undertaking: {readme_path}"
+    if CADENCE == "weekly":
+        msg += f" Logged to {_log_week_entry(name, 'started')}."
+    return msg
 
 
 @_tool("daily", "weekly")
@@ -865,6 +911,8 @@ def complete_undertaking(name: str) -> str:
     msg = f"Completed '{name}': moved to {dest} and unlinked from goals."
     if indexed:
         msg += f" Indexed {indexed} chunks into RAG."
+    if CADENCE == "weekly":
+        msg += f" Logged to {_log_week_entry(name, 'completed ✅')}."
     return msg
 
 
@@ -930,6 +978,41 @@ def complete_goal(name: str) -> str:
     if indexed:
         msg += f" Indexed {indexed} chunks into RAG."
     return msg
+
+
+@_tool("weekly")
+def log_work(undertaking: str, note: str = "") -> str:
+    """Log work on an undertaking to this week's note (Worked On section).
+
+    Call this from an undertaking's own chat whenever a decision is made, something
+    changes, or a task is finished. In the main chat, call it when the user reports work
+    they did. One line per undertaking per week; repeated calls append to it.
+
+    Args:
+        undertaking: Undertaking name
+        note: Short description of the work (defaults to "worked on")
+    """
+    rel = _log_week_entry(undertaking, note)
+    msg = f"Logged '{undertaking}' to {rel}."
+    active = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / undertaking
+    archived = NOTEBOOK_PATH / GUIDE_FOLDERS["index"] / "Undertakings" / undertaking
+    if not active.exists() and not archived.exists():
+        msg += f" Warning: undertaking '{undertaking}' not found in Undertakings or Index."
+    return msg
+
+
+@_tool("weekly")
+def set_weekly_focus(focus: str, why: str = "") -> str:
+    """Set this week's focus (and optionally why) in the weekly note's Intentions.
+
+    Args:
+        focus: The goal or theme to focus on this week
+        why: Why it matters this week (optional)
+    """
+    rel, text = _load_or_create_week_note()
+    text = weekly.set_intentions(text, _flatten(focus), _flatten(why))
+    (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
+    return f"Set weekly focus in {rel}."
 
 
 @_tool("daily", "weekly")
