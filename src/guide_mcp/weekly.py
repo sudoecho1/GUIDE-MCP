@@ -4,6 +4,7 @@ import re
 from datetime import date, timedelta
 
 WEEKLY_FOLDER = "Evaluate/Weekly"
+OPEN_WEEKLY_FOLDER = "Weekly"
 _SEP = " — "
 
 
@@ -12,8 +13,15 @@ def week_monday(d: date) -> date:
 
 
 def weekly_note_relpath(monday: date) -> str:
+    """Archive path of a week's note (where it lives once reviewed)."""
     week = monday.isocalendar()[1]
     return f"{WEEKLY_FOLDER}/{monday.year}/Week-{week:02d}-{monday.isoformat()}.md"
+
+
+def open_weekly_note_relpath(monday: date) -> str:
+    """Path of a week's note while the week is still open (not yet reviewed)."""
+    week = monday.isocalendar()[1]
+    return f"{OPEN_WEEKLY_FOLDER}/Week-{week:02d}-{monday.isoformat()}.md"
 
 
 def new_weekly_note(monday: date, focus: str = "", why: str = "") -> str:

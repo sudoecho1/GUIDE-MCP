@@ -33,6 +33,7 @@ Notebook/
   Index/              # Archive (completed undertakings, old daily notes)
   Daily/              # Daily notes (YYYY-MM-DD.md)
   Evaluate/           # Weekly and monthly reviews
+                      # (weekly mode: Weekly/ holds open weeks, Evaluate/Weekly/ the reviewed ones)
 ```
 
 ## Quick Start
@@ -78,7 +79,7 @@ Set both in the `env` block of the MCP server config. `initialize_notebook` writ
 
 ## Weekly Mode
 
-Set `GUIDE_CADENCE=weekly` if a note per day is more ceremony than you want. The `Daily/` folder goes unused. Instead there is one note per week, at `Evaluate/Weekly/YYYY/Week-NN-YYYY-MM-DD.md`, created automatically the first time anything writes to it:
+Set `GUIDE_CADENCE=weekly` if a note per day is more ceremony than you want. `Weekly/` replaces `Daily/`. There is one note per week, at `Weekly/Week-NN-YYYY-MM-DD.md`, created automatically the first time anything writes to it. When `weekly_review` runs, the note moves to `Evaluate/Weekly/YYYY/Week-NN-YYYY-MM-DD.md` (unreviewed weeks stay in `Weekly/`, a visible sign a review is owed; if the archive file already exists, the note stays put and the review says so):
 
 ```markdown
 # Week 50 — 2026-12-07 to 2026-12-13

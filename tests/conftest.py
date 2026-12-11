@@ -23,7 +23,7 @@ def notebook(tmp_path, monkeypatch):
 
     import guide_mcp.server as server
 
-    for folder in ("Goals", "Undertakings", "Index", "Daily", "Evaluate"):
+    for folder in ("Goals", "Undertakings", "Index", "Daily", "Weekly", "Evaluate"):
         (tmp_path / folder).mkdir()
     monkeypatch.setattr(server, "NOTEBOOK_PATH", tmp_path)
     monkeypatch.setattr(server, "CADENCE", "weekly")

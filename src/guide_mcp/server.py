@@ -106,10 +106,10 @@ Use `archive_daily_notes` with the date range. Suggest running a weekly review f
 """,
     },
     "weekly": {
-        'tags': " Skip the weekly note itself (`Evaluate/Weekly/`): it's a running log, not a topic note.",
+        'tags': " Skip weekly notes (`Weekly/`, and reviewed ones in `Evaluate/Weekly/`): they're running logs, not topic notes.",
         'folders': """- `Index/` — Archive. Completed undertakings and goals go here.
-- `Daily/` — unused in weekly mode.
-- `Evaluate/` — Weekly notes (running log + Friday review) and monthly evaluations.
+- `Weekly/` — Open weekly notes (running log). Moved to `Evaluate/Weekly/` when reviewed.
+- `Evaluate/` — Reviewed weekly notes and monthly evaluations.
 """,
         'kickoff': """### At the first session of a week
 Run `morning_evaluate` and present the results. Ask the user which goal or undertakings they want to focus on this week and why, then save the answer with `set_weekly_focus`. Running it again later in the week is harmless — don't re-ask once the focus is set.
@@ -498,7 +498,7 @@ def generate_period_summary(from_date: str, to_date: str, period_name: str) -> s
 def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
-    Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/ and writes
+    Creates Goals/, Undertakings/, Index/, Daily/ (Weekly/ in weekly mode), Evaluate/ and writes
     the appropriate LLM instruction file and MCP server config.
 
     Args:
@@ -540,7 +540,10 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
 
     config = llm_configs[editor]
 
-    for folder_name in GUIDE_FOLDERS.values():
+    folders = dict(GUIDE_FOLDERS)
+    if cadence == "weekly":
+        folders["daily"] = weekly.OPEN_WEEKLY_FOLDER
+    for folder_name in folders.values():
         (NOTEBOOK_PATH / folder_name).mkdir(parents=True, exist_ok=True)
 
     # Index subfolders for archived content
@@ -586,7 +589,7 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
         mcp_config_path.write_text(json.dumps(mcp_data, indent=2) + "\n", encoding="utf-8")
 
     created = [
-        "Goals/", "Undertakings/", "Index/", "Daily/", "Evaluate/",
+        "Goals/", "Undertakings/", "Index/", f"{folders['daily']}/", "Evaluate/",
         config["instructions"], config["mcp_path"],
     ]
     msg = "Initialized GUIDE notebook:\n" + "\n".join(f"  - {f}" for f in created)
@@ -897,12 +900,22 @@ def _flatten(text: str) -> str:
     return re.sub(r"[\r\n]+", " ", text).strip()
 
 
+def _find_week_note(monday: date) -> str | None:
+    """Relpath of the week's note: the Weekly/ copy if present, else the archived copy, else None."""
+    for rel in (weekly.open_weekly_note_relpath(monday), weekly.weekly_note_relpath(monday)):
+        if (NOTEBOOK_PATH / rel).is_file():
+            return rel
+    return None
+
+
 def _week_note_path(monday: date | None = None) -> str:
-    return weekly.weekly_note_relpath(monday or weekly.week_monday(_today()))
+    """Where the week's note is, or (if it doesn't exist yet) where it will be created."""
+    monday = monday or weekly.week_monday(_today())
+    return _find_week_note(monday) or weekly.open_weekly_note_relpath(monday)
 
 
 def _load_or_create_week_note(monday: date | None = None) -> tuple[str, str]:
-    """Return (relpath, text) of the week's note, creating it if missing.
+    """Return (relpath, text) of the week's note, creating it in Weekly/ if missing.
 
     A new note carries over Focus/Why from the previous week's Next Week's Intentions.
     """
@@ -912,10 +925,10 @@ def _load_or_create_week_note(monday: date | None = None) -> tuple[str, str]:
     if full.exists():
         return rel, full.read_text(encoding="utf-8")
     focus = why = ""
-    prev = NOTEBOOK_PATH / weekly.weekly_note_relpath(monday - timedelta(days=7))
-    if prev.exists():
+    prev_rel = _find_week_note(monday - timedelta(days=7))
+    if prev_rel:
         focus, why = weekly.read_intentions(
-            prev.read_text(encoding="utf-8"), "### Next Week's Intentions"
+            (NOTEBOOK_PATH / prev_rel).read_text(encoding="utf-8"), "### Next Week's Intentions"
         )
     text = weekly.new_weekly_note(monday, focus, why)
     full.parent.mkdir(parents=True, exist_ok=True)
@@ -1442,7 +1455,22 @@ def _weekly_review_weekly(monday: date) -> str:
     (NOTEBOOK_PATH / rel).write_text(weekly.replace_review(text, body), encoding="utf-8")
     final = (NOTEBOOK_PATH / rel).read_text(encoding="utf-8")
     review = re.search(r"^## Review[ \t]*$", final, re.MULTILINE)
-    return f"Updated weekly review: {rel}\n\n{final[review.start() if review else 0:]}"
+    note = ""
+    open_rel = weekly.open_weekly_note_relpath(monday)
+    if rel == open_rel:
+        archive_rel = weekly.weekly_note_relpath(monday)
+        if (NOTEBOOK_PATH / archive_rel).exists():
+            note = (
+                f"\n\nNot moved: {archive_rel} already exists, so the reviewed note stays "
+                f"in {rel}. Resolve the duplicate by hand."
+            )
+        else:
+            (NOTEBOOK_PATH / archive_rel).parent.mkdir(parents=True, exist_ok=True)
+            (NOTEBOOK_PATH / rel).rename(NOTEBOOK_PATH / archive_rel)
+            rel = archive_rel
+    return (
+        f"Updated weekly review: {rel}\n\n{final[review.start() if review else 0:]}{note}"
+    )
 
 
 @_tool("weekly")
@@ -1508,7 +1536,7 @@ def weekly_review(week_start: str | None = None) -> str:
 
     Weekly mode: appends (or replaces) a "## Review" section in the week's note, built from
     its Worked On log: goal coverage, neglected goals, completed undertakings, notes to file,
-    and next week's intentions.
+    and next week's intentions. Then moves the note from Weekly/ to Evaluate/Weekly/YYYY/.
 
     Args:
         week_start: Monday of the review week in YYYY-MM-DD format.
@@ -1738,6 +1766,7 @@ def monthly_evaluation(year: int, month: int) -> str:
     # Find all weekly review files for this month
     weekly_dir = NOTEBOOK_PATH / GUIDE_FOLDERS["evaluate"] / "Weekly" / str(year)
     weekly_reviews = []
+    _archived = []
 
     if weekly_dir.exists():
         for f in sorted(weekly_dir.iterdir()):
@@ -1748,10 +1777,23 @@ def monthly_evaluation(year: int, month: int) -> str:
                 if match:
                     week_date = parse_date(match.group(2))
                     if week_date.month == month or (week_date + timedelta(days=6)).month == month:
-                        weekly_reviews.append((f.name, f.read_text(encoding="utf-8")))
+                        text = f.read_text(encoding="utf-8")
+                        weekly_reviews.append((f.name, text))
+                        _archived.append((f.name, text, match.group(2)))
 
     if CADENCE == "weekly":
-        return _monthly_evaluation_weekly(year, month, month_name, weekly_reviews)
+        by_monday = {m: (n, t) for n, t, m in _archived}
+        open_dir = NOTEBOOK_PATH / weekly.OPEN_WEEKLY_FOLDER
+        if open_dir.is_dir():
+            for f in sorted(open_dir.glob("Week-*.md")):
+                match = re.match(r'Week-(\d+)-(\d{4}-\d{2}-\d{2})\.md', f.name)
+                if match:
+                    d = parse_date(match.group(2))
+                    if d.month == month or (d + timedelta(days=6)).month == month:
+                        by_monday[match.group(2)] = (f.name, f.read_text(encoding="utf-8"))
+        return _monthly_evaluation_weekly(
+            year, month, month_name, [by_monday[k] for k in sorted(by_monday)]
+        )
 
     # Also gather daily notes for the full month to get raw data
     first_day = f"{year}-{month:02d}-01"

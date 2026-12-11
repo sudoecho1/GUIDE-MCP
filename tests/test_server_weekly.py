@@ -4,11 +4,14 @@ import guide_mcp.server as server
 from guide_mcp.weekly import parse_worked_on, read_intentions
 from tests.helpers import registered_tools
 
-WEEK = "Evaluate/Weekly/2026/Week-50-2026-12-07.md"
+OPEN = "Weekly/Week-50-2026-12-07.md"
+ARCHIVE = "Evaluate/Weekly/2026/Week-50-2026-12-07.md"
 
 
 def read_week(notebook):
-    return (notebook / WEEK).read_text()
+    rel = server._find_week_note(date(2026, 12, 7))
+    assert rel is not None
+    return (notebook / rel).read_text()
 
 
 def test_create_undertaking_logs_started(notebook):
@@ -35,7 +38,7 @@ def test_log_work_default_and_warning(notebook):
 
 
 def test_log_work_on_legacy_file_keeps_content(notebook):
-    p = notebook / WEEK
+    p = notebook / ARCHIVE
     p.parent.mkdir(parents=True)
     p.write_text("# Week 50 Review\n\n## Goal Coverage\nold\n")
     server.log_work("X", "did it")
@@ -73,7 +76,7 @@ def test_weekly_tools_registered():
 
 
 def _add_notes(notebook, body):
-    p = notebook / WEEK
+    p = notebook / OPEN
     server._load_or_create_week_note()
     p.write_text(p.read_text().replace("## Notes\n", "## Notes\n" + body))
     return p
@@ -113,9 +116,9 @@ def test_file_note_exact_wins_and_adds_missing_notes_section(notebook):
 
 def test_review_lists_notes_to_file(notebook):
     server.create_undertaking("U1", "d")
-    p = _add_notes(notebook, "- re [[U1]]: idea\n- stray thought\n")
+    _add_notes(notebook, "- re [[U1]]: idea\n- stray thought\n")
     server.weekly_review()
-    review = p.read_text().split("## Review")[1]
+    review = read_week(notebook).split("## Review")[1]
     files = review.split("### Notes to File")[1]
     assert "[[U1]]" in files and "Unassigned" in files and "stray thought" in files
 
@@ -184,10 +187,10 @@ def test_file_note_errors_if_mark_does_not_land(notebook, monkeypatch):
 def test_kickoff_creates_note_and_prompts(notebook):
     server.add_goal("Homelab", "d")
     out = server.morning_evaluate()
-    assert (notebook / "Evaluate/Weekly/2026/Week-50-2026-12-07.md").exists()
+    assert (notebook / OPEN).exists()
     assert "set_weekly_focus" in out
     assert out.startswith("# Weekly Kickoff")
-    assert "**Week note:** Evaluate/Weekly/2026/Week-50-2026-12-07.md" in out
+    assert f"**Week note:** {OPEN}" in out
 
 
 def test_kickoff_shows_focus_once_set(notebook):
@@ -279,6 +282,7 @@ def test_monthly_weekly_mode(notebook, monkeypatch):
         monkeypatch.setattr(server, "_today", lambda d=d: d)
         server.log_work("U1", "w")
     legacy = notebook / "Evaluate/Weekly/2026/Week-51-2026-12-14.md"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
     legacy.write_text("# Week 51 Review\n\n## Goal Coverage\nold\n")
     out = server.monthly_evaluation(2026, 12)
     assert "**Weekly notes this month:** 3" in out
@@ -363,7 +367,7 @@ def test_add_note_lands_in_notes_and_keeps_newlines(notebook):
     text = read_week(notebook)
     notes = text.split("## Notes")[1]
     assert "- first idea\n  - detail\n" in notes
-    assert WEEK in out
+    assert OPEN in out
     server.add_note("a paragraph note")
     assert [n for n, _ in server.weekly.parse_notes(read_week(notebook))] == [
         "- first idea\n  - detail",
@@ -411,13 +415,13 @@ def test_next_week_focus_survives_rerun_and_carries_over(notebook, monkeypatch):
     )
     monkeypatch.setattr(server, "_today", lambda: date(2026, 12, 14))
     server.morning_evaluate()
-    nxt = (notebook / "Evaluate/Weekly/2026/Week-51-2026-12-14.md").read_text()
+    nxt = (notebook / "Weekly/Week-51-2026-12-14.md").read_text()
     assert read_intentions(nxt, "## Intentions") == ("Running", "comp prep")
 
 
 def test_review_ignores_tags_paragraph(notebook):
     server.add_note("- idea")
-    server.add_tags(WEEK, "weekly, homelab")
+    server.add_tags(OPEN, "weekly, homelab")
     server.weekly_review()
     files = read_week(notebook).split("### Notes to File")[1]
     assert "idea" in files and "Tags:" not in files
@@ -453,7 +457,7 @@ def test_file_note_into_past_week(notebook, monkeypatch):
     monkeypatch.setattr(server, "_today", lambda: date(2026, 12, 14))
     assert "not found" in server.file_note("last week idea", "U1").lower()
     out = server.file_note("last week idea", "U1", week_start="2026-12-09")
-    assert WEEK in out
+    assert OPEN in out
     assert "- last week idea → [[U1]]" in read_week(notebook)
     u = (notebook / "Undertakings/U1/U1.md").read_text()
     assert "- (from Week 50) last week idea" in u
@@ -462,8 +466,8 @@ def test_file_note_into_past_week(notebook, monkeypatch):
 def test_kickoff_without_goals_still_creates_week_note(notebook):
     out = server.morning_evaluate()
     assert "No active goals found" in out
-    assert f"**Week note:** {WEEK}" in out
-    assert (notebook / WEEK).exists()
+    assert f"**Week note:** {OPEN}" in out
+    assert (notebook / OPEN).exists()
 
 
 def test_weekly_review_output_starts_at_review_heading(notebook):
@@ -501,7 +505,7 @@ def test_full_week_flow(notebook, monkeypatch):
     server.set_weekly_focus("Homelab", "disks are failing")
     server.log_work("NAS Upgrade", "ordered drives")
     server.add_note("- check SMART data on [[NAS Upgrade]]")
-    server.add_tags(WEEK, "weekly, homelab")
+    server.add_tags(OPEN, "weekly, homelab")
     server.weekly_review()
     server.add_note("- late: label the cables")
     server.weekly_review()
@@ -531,7 +535,7 @@ def test_full_week_flow(notebook, monkeypatch):
 
     monkeypatch.setattr(server, "_today", lambda: date(2026, 12, 15))
     out = server.morning_evaluate()
-    nxt = "Evaluate/Weekly/2026/Week-51-2026-12-14.md"
+    nxt = "Weekly/Week-51-2026-12-14.md"
     assert f"**Week note:** {nxt}" in out
     assert "**This week's focus:** Fitness — neglected" in out
     server.complete_undertaking("NAS Upgrade")
@@ -541,3 +545,107 @@ def test_full_week_flow(notebook, monkeypatch):
     assert "**Weekly notes this month:** 2" in out
     assert "| Homelab | 2 | 100% | 1 | 1 | Strong |" in out
     assert "| Fitness | 0 | 0% | 0 | 0 | Neglected |" in out
+
+
+# --- Weekly/ folder: open notes live in Weekly/, move to Evaluate/Weekly/ on review ---
+
+ARCHIVE_49 = "Evaluate/Weekly/2026/Week-49-2026-11-30.md"
+OPEN_49 = "Weekly/Week-49-2026-11-30.md"
+
+
+def test_open_relpath_pure():
+    from guide_mcp.weekly import open_weekly_note_relpath
+
+    assert open_weekly_note_relpath(date(2026, 12, 7)) == "Weekly/Week-50-2026-12-07.md"
+    assert open_weekly_note_relpath(date(2025, 12, 29)) == "Weekly/Week-01-2025-12-29.md"
+
+
+def test_create_goes_to_open_folder(notebook):
+    server.create_undertaking("X", "desc")
+    assert (notebook / OPEN).exists()
+    assert not (notebook / ARCHIVE).exists()
+
+
+def test_review_moves_note_to_archive(notebook):
+    server.create_undertaking("X", "desc")
+    server.add_note("- keep me")
+    before = (notebook / OPEN).read_text()
+    out = server.weekly_review()
+    assert not (notebook / OPEN).exists()
+    moved = (notebook / ARCHIVE).read_text()
+    assert moved.startswith(before.rstrip("\n"))
+    assert "## Review" in moved
+    assert ARCHIVE in out
+
+
+def test_writes_after_review_go_to_archived_note(notebook):
+    server.create_undertaking("X", "desc")
+    server.weekly_review()
+    server.log_work("Y", "saturday")
+    server.add_note("- late")
+    assert list((notebook / "Weekly").glob("*.md")) == []
+    text = (notebook / ARCHIVE).read_text()
+    assert "[[Y]] — saturday" in text and "- late" in text
+    out = server.weekly_review()
+    assert ARCHIVE in out and list((notebook / "Weekly").glob("*.md")) == []
+    assert "- late" in (notebook / ARCHIVE).read_text()
+
+
+def test_review_archive_conflict_leaves_open_note(notebook):
+    server.create_undertaking("X", "desc")
+    arch = notebook / ARCHIVE
+    arch.parent.mkdir(parents=True)
+    arch.write_text("# Week 50 Review\n\nold\n")
+    out = server.weekly_review()
+    assert arch.read_text() == "# Week 50 Review\n\nold\n"
+    assert "## Review" in (notebook / OPEN).read_text()
+    assert "already exists" in out and OPEN in out
+
+
+def test_carry_over_from_open_and_archive(notebook, monkeypatch):
+    body = "# Week 49\n\n## Review\n### Next Week's Intentions\n**Focus:** Running\n**Why:** comp\n"
+    for rel in (OPEN_49, ARCHIVE_49):
+        p = notebook / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body)
+        server.log_work("X")
+        assert read_intentions(read_week(notebook), "## Intentions") == ("Running", "comp")
+        (notebook / OPEN).unlink()
+        p.unlink()
+
+
+def test_monthly_counts_open_and_archived_once(notebook, monkeypatch):
+    server.add_goal("Homelab", "d")
+    server.create_undertaking("U1", "d", goal="Homelab")
+    for d in (date(2026, 12, 1), date(2026, 12, 8)):
+        monkeypatch.setattr(server, "_today", lambda d=d: d)
+        server.log_work("U1", "w")
+    monkeypatch.setattr(server, "_today", lambda: date(2026, 12, 8))
+    server.weekly_review()  # week 50 archived; week 49 stays open
+    assert (notebook / OPEN_49).exists() and (notebook / ARCHIVE).exists()
+    out = server.monthly_evaluation(2026, 12)
+    assert "**Weekly notes this month:** 2" in out
+    # duplicate for the same week: Weekly/ copy preferred, counted once
+    (notebook / OPEN).write_text((notebook / ARCHIVE).read_text())
+    out = server.monthly_evaluation(2026, 12)
+    assert "**Weekly notes this month:** 2" in out
+
+
+def test_initialize_weekly_creates_weekly_not_daily(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "NOTEBOOK_PATH", tmp_path)
+    out = server.initialize_notebook("claude", cadence="weekly")
+    assert (tmp_path / "Weekly").is_dir() and not (tmp_path / "Daily").exists()
+    assert "Weekly/" in out and "Daily/" not in out
+
+
+def test_initialize_daily_creates_daily_not_weekly(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "NOTEBOOK_PATH", tmp_path)
+    out = server.initialize_notebook("claude", cadence="daily")
+    assert (tmp_path / "Daily").is_dir() and not (tmp_path / "Weekly").exists()
+    assert "Daily/" in out
+
+
+def test_weekly_template_mentions_weekly_folder():
+    t = server.claude_md_template("weekly")
+    assert "- `Weekly/`" in t and "- `Daily/`" not in t
+    assert "(`Weekly/`" in t

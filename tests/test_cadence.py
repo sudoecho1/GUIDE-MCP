@@ -71,9 +71,9 @@ def test_weekly_template_rules():
     )
     for shared in shared_parts:
         assert shared in t
-    assert "unused in weekly mode" in t
+    assert "`Weekly/`" in t
     assert "`add_note`" in t and "next_week=True" in t
-    assert "Skip the weekly note itself" in t
+    assert "Skip weekly notes" in t
     assert "Completed undertakings and goals go here." in t and "old daily notes" not in t
     assert "pass last week's Monday as `week_start`" in t
 
