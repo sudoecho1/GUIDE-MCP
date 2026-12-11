@@ -121,13 +121,13 @@ Call `log_work("X", "<one-line summary>")` whenever something real happens: a de
 Call `log_work` with the undertaking name and a one-line summary. Don't ask first.
 
 ### When the user shares a loose note about their work
-Save it with `add_note` (not `update_note`), which puts it under `## Notes` in this week's note rather than straight into an undertaking. It gets filed during the Friday review.
+Save it with `add_note` (not `update_note`), which puts it under `## Notes` in this week's note rather than straight into an undertaking. It gets filed during the Friday review. The user can also triage the week at any time with the `triage_week` tool or the `/mcp__guide-notes__triage_week` prompt.
 
 """,
         'friday': """### When it's Friday or the user mentions "end of week" or "weekly review"
-Suggest running `weekly_review`. After generating, highlight the neglected goals. For every unfiled note under Notes to File, propose a target undertaking (or "leave") in one list and get a single approval, then call `file_note` for each approved line. Finally, ask for next week's Focus and Why and save them with `set_weekly_focus(focus, why, next_week=True)`.
+Suggest running `weekly_review`. After generating, highlight the neglected goals. Then call the `triage_week` tool (same `week_start`) and follow its instructions: propose one numbered list (file, new undertaking, reminder, or leave), get a single approval, and execute only the approved items. Finally, ask for next week's Focus and Why and save them with `set_weekly_focus(focus, why, next_week=True)`.
 
-If the week has already ended (e.g. reviewing on Monday), pass last week's Monday as `week_start` to `weekly_review` and `file_note`, and save the Focus and Why for the new week with plain `set_weekly_focus(focus, why)`.
+If the week has already ended (e.g. reviewing on Monday), pass last week's Monday as `week_start` to `weekly_review`, `triage_week` and `file_note`, and save the Focus and Why for the new week with plain `set_weekly_focus(focus, why)`.
 
 """,
         'archive': """### When archiving undertakings and goals
@@ -176,6 +176,17 @@ def _tool(*cadences: str):
     def decorator(fn):
         if CADENCE in cadences:
             return mcp.tool()(fn)
+        return fn
+
+    return decorator
+
+
+def _prompt(*cadences: str, name: str | None = None):
+    """Register a function as an MCP prompt only when the active CADENCE is listed."""
+
+    def decorator(fn):
+        if CADENCE in cadences:
+            return mcp.prompt(name=name)(fn)
         return fn
 
     return decorator
@@ -1524,6 +1535,102 @@ def file_note(note: str, undertaking: str, week_start: str | None = None) -> str
     (NOTEBOOK_PATH / target).write_text(new_utext, encoding="utf-8")
     (NOTEBOOK_PATH / rel).write_text(new_text, encoding="utf-8")
     return f"Filed note into [[{undertaking}]] ({target}) and marked it in {rel}."
+
+
+_TRIAGE_INSTRUCTIONS = """For each unfiled note (N), Worked On line (W) and unknown link (L) above, propose exactly one of:
+- **file** into an existing undertaking: `file_note(note, undertaking)`
+- **new undertaking**, with a proposed name and goal: `create_undertaking`, then `file_note` for a note
+- **reminder**: `remind_me`, with `due_date` if a date is mentioned
+- **leave**
+
+Skip Worked On lines that are plainly just progress on their own undertaking. Present one numbered proposal list referencing the N/W/L ids. The user approves or edits it in one reply; then execute only the approved items. Never create undertakings, file notes or set reminders without that approval.
+When triaging a past week, pass `week_start` through to `file_note`."""
+
+
+def _triage_context(monday: date) -> str:
+    """Markdown context for triaging a week's notes, Worked On lines and unknown links."""
+    week = monday.isocalendar()[1]
+    rel = _find_week_note(monday)
+    if not rel:
+        return f"No weekly note for Week {week:02d} ({monday.isoformat()}). Nothing to triage."
+    text = (NOTEBOOK_PATH / rel).read_text(encoding="utf-8")
+    index = GUIDE_FOLDERS["index"]
+
+    def numbered(prefix: str, items: list[str]) -> list[str]:
+        out = []
+        for i, item in enumerate(items, 1):
+            first, _, rest = item.partition("\n")
+            out.append(f"{prefix}{i}. {first}")
+            out.extend(f"    {ln}" for ln in rest.split("\n") if rest)
+        return out
+
+    sections: list[str] = []
+    unfiled = [n for n, filed in weekly.parse_notes(text) if not filed]
+    if unfiled:
+        sections.append("## Unfiled Notes\n" + "\n".join(numbered("N", unfiled)))
+    lines = text.split("\n")
+    found = weekly._bounds(lines, "## Worked On")
+    worked = [ln for ln in lines[found[0] + 1 : found[1]] if ln.strip()] if found else []
+    if worked:
+        sections.append("## Worked On\n" + "\n".join(numbered("W", worked)))
+
+    all_goals = _list_all_goals()
+    goal_names = {g["name"] for g in all_goals}
+    archived_goals = NOTEBOOK_PATH / index / "Goals"
+    if archived_goals.is_dir():
+        goal_names |= {f.stem for f in archived_goals.glob("*.md")}
+    unknown: list[str] = []
+    for m in re.finditer(r"\[\[([^\]|#]+)", text):
+        name = m.group(1).strip()
+        if name in unknown or name in goal_names:
+            continue
+        if any(
+            (NOTEBOOK_PATH / base / name).is_dir()
+            for base in (GUIDE_FOLDERS["undertakings"], f"{index}/Undertakings")
+        ):
+            continue
+        unknown.append(f"[[{name}]]")
+    if unknown:
+        sections.append("## Unknown Links\n" + "\n".join(numbered("L", unknown)))
+
+    active = [g for g in all_goals if g.get("status", "Active") == "Active"]
+    base = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]
+    names = sorted(d.name for d in base.iterdir() if d.is_dir()) if base.is_dir() else []
+    if names:
+        rows = []
+        for name in names:
+            goals = _goals_for_undertaking(name, all_goals)
+            rows.append(f"- [[{name}]] — {', '.join(goals) if goals else 'no goal'}")
+        sections.append("## Active Undertakings\n" + "\n".join(rows))
+    if active:
+        rows = [f"- {g['name']} — {g['description']}" if g["description"] else f"- {g['name']}" for g in active]
+        sections.append("## Active Goals\n" + "\n".join(rows))
+    sections.append("## Instructions\n" + _TRIAGE_INSTRUCTIONS)
+    return f"# Triage: Week {week:02d} ({rel})\n\n" + "\n\n".join(sections)
+
+
+def _triage_monday(week_start: str | None) -> date:
+    return weekly.week_monday(parse_date(week_start).date() if week_start else _today())
+
+
+@_tool("weekly")
+def triage_week(week_start: str | None = None) -> str:
+    """Gather a week's unfiled notes, Worked On lines and unknown links for triage.
+
+    Returns context plus instructions: propose filing each item into an undertaking, creating
+    a new undertaking, setting a reminder, or leaving it, then act only on the user's approval.
+
+    Args:
+        week_start: Any date (YYYY-MM-DD) in the week to triage, normally its Monday.
+                    Defaults to this week.
+    """
+    return _triage_context(_triage_monday(week_start))
+
+
+@_prompt("weekly", name="triage_week")
+def triage_week_prompt(week_start: str | None = None) -> str:
+    """Triage this week's notes: file them, start undertakings, or set reminders."""
+    return _triage_context(_triage_monday(week_start))
 
 
 @_tool("daily", "weekly")
