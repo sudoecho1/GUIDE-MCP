@@ -956,7 +956,13 @@ def _log_week_entry(undertaking: str, note: str) -> str:
 
 
 @_tool("daily", "weekly")
-def create_undertaking(name: str, description: str, goal: str | None = None, tags: str | None = None) -> str:
+def create_undertaking(
+    name: str,
+    description: str,
+    goal: str | None = None,
+    tags: str | None = None,
+    related: str | None = None,
+) -> str:
     """Create a new undertaking with a README.
 
     If a goal is specified, links are created in both directions.
@@ -966,9 +972,13 @@ def create_undertaking(name: str, description: str, goal: str | None = None, tag
         description: Brief description
         goal: Name of the parent goal (optional)
         tags: Comma-separated tags (optional)
+        related: Comma-separated names of related (e.g. archived) undertakings to link (optional)
     """
     readme_path = f"{GUIDE_FOLDERS['undertakings']}/{name}/{name}.md"
     goal_line = f"**Goal:** [[{goal}]]" if goal else "**Goal:** \u2014"
+    related_names = [_flatten(r) for r in (related or "").split(",") if r.strip()]
+    if related_names:
+        goal_line += "\n**Related:** " + ", ".join(f"[[{r}]]" for r in related_names)
     tag_line = ""
     if tags:
         formatted_tags = " ".join(f"#{t.strip()}" for t in tags.split(","))
@@ -1543,6 +1553,7 @@ _TRIAGE_INSTRUCTIONS = """For each unfiled note (N), Worked On line (W) and unkn
 - **reminder**: `remind_me`, with `due_date` if a date is mentioned
 - **leave**
 
+Before proposing a file or a new undertaking, call `search_index` with the item's gist to check the archive for related past undertakings. Mention a strong match in the proposal (e.g. "related: archived [[X]]"), and when creating the new undertaking pass it as `create_undertaking(..., related="X")` so the two are linked. Ignore weak matches.
 Skip Worked On lines that are plainly just progress on their own undertaking. Present one numbered proposal list referencing the N/W/L ids. The user approves or edits it in one reply; then execute only the approved items. Never create undertakings, file notes or set reminders without that approval.
 When triaging a past week, pass `week_start` through to `file_note`."""
 

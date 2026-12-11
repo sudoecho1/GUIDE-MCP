@@ -97,3 +97,24 @@ def test_prompt_matches_tool(notebook):
 def test_weekly_template_mentions_triage():
     t = server.claude_md_template("weekly")
     assert "triage_week" in t and "/mcp__guide-notes__triage_week" in t
+
+
+def test_instructions_check_archive_and_link_related(notebook):
+    server.log_work("X", "did a thing")
+    instr = server.triage_week().split("## Instructions")[1]
+    assert "search_index" in instr
+    assert "related=" in instr
+
+
+def test_create_undertaking_related_links(notebook):
+    server.create_undertaking("Upgrade NAS", "d", related="NAS Rebuild, Old Backup ")
+    text = (notebook / "Undertakings/Upgrade NAS/Upgrade NAS.md").read_text()
+    assert "**Related:** [[NAS Rebuild]], [[Old Backup]]\n" in text
+    assert text.index("**Goal:**") < text.index("**Related:**") < text.index("**Status:**")
+
+
+def test_create_undertaking_without_related_unchanged(notebook):
+    server.create_undertaking("Plain", "d")
+    text = (notebook / "Undertakings/Plain/Plain.md").read_text()
+    assert "**Related:**" not in text
+    assert "**Goal:** —\n**Status:** Active\n" in text
