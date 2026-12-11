@@ -6,13 +6,25 @@ import os
 import re
 import shutil
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from fastmcp import FastMCP
 
+from guide_mcp import weekly
 
 # Configuration
 NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documents" / "MyNotebook")))
+
+# Cadence: "daily" (default) or "weekly". Controls which tools are registered.
+CADENCE = os.getenv("GUIDE_CADENCE", "daily").strip().lower()
+if CADENCE not in ("daily", "weekly"):
+    CADENCE = "daily"
+
+
+def _today():
+    """Single source of 'today' for weekly code (monkeypatchable in tests)."""
+    return datetime.now().date()
+
 
 # GUIDE folder structure — each letter maps to a top-level folder
 GUIDE_FOLDERS = {
@@ -23,8 +35,8 @@ GUIDE_FOLDERS = {
     "evaluate": "Evaluate",
 }
 
-# Daily note template
-CLAUDE_MD_TEMPLATE = """# GUIDE Notebook
+# Instruction-file template, shared body plus cadence-specific parts
+_CLAUDE_MD_SHARED = """# GUIDE Notebook
 
 This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 
@@ -32,10 +44,7 @@ This is a GUIDE notebook — **Goals, Undertakings, Index, Daily, Evaluate**.
 
 - `Goals/` — One file per goal. Directional themes with linked undertakings, notes, and history.
 - `Undertakings/` — Active projects. Each folder has a main file matching the project name.
-- `Index/` — Archive. Completed undertakings and old daily notes go here.
-- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
-- `Evaluate/` — Weekly reviews and monthly evaluations.
-
+@@FOLDERS@@
 ## Wikilinks
 
 Notes use `[[wikilinks]]` to connect goals, undertakings, and other files. To make these clickable in VS Code, install the [Foam](https://marketplace.visualstudio.com/items?itemName=foam.foam-vscode) extension. Obsidian supports wikilinks natively.
@@ -44,10 +53,7 @@ Notes use `[[wikilinks]]` to connect goals, undertakings, and other files. To ma
 
 Follow these behavioral rules when assisting the user:
 
-### When creating a daily note
-After creating the note, immediately run `morning_evaluate` and present the results. Ask the user which goal they want to focus on today and why, then update the daily note's Evaluate section with their answer.
-
-### When the user mentions a new project or task
+@@KICKOFF@@### When the user mentions a new project or task
 Suggest creating an undertaking with `create_undertaking`. Always ask which goal it serves before creating it. If no goal fits, ask if they want to add a new goal first.
 
 ### When the user completes an undertaking
@@ -56,10 +62,7 @@ Use `complete_undertaking` to archive it and unlink from goals. Then check if th
 ### When all undertakings under a goal are completed
 Suggest completing the goal with `complete_goal`. This archives the goal file to Index/Goals/ and indexes it with RAG for future reference.
 
-### When it's Friday or the user mentions "end of week" or "weekly review"
-Suggest running `weekly_review`. After generating, highlight the neglected goals and ask if the user wants to fill in next week's intentions.
-
-### When it's the last day of the month or the user mentions "monthly review" or "monthly evaluation"
+@@FRIDAY@@### When it's the last day of the month or the user mentions "monthly review" or "monthly evaluation"
 Suggest running `monthly_evaluation`. After generating, walk through the Goal Evolution section together — for each goal, ask the user: keep, pause, complete, or evolve?
 
 ### When the user wants to add a new goal
@@ -69,21 +72,81 @@ Don't create it immediately. First, coach them toward a high-level directional t
 Use `read_goals` first. If they want to make changes, use `update_goal` or `add_goal` as appropriate.
 
 ### When creating or updating any note
-Automatically add relevant tags using `add_tags`. Infer tags from the content — topic, goal area, tools mentioned, etc. Keep tags broad and reusable (e.g., `#security`, `#mcp-development`, `#bjj`) rather than overly specific. Don't ask the user — just tag it.
+Automatically add relevant tags using `add_tags`. Infer tags from the content — topic, goal area, tools mentioned, etc. Keep tags broad and reusable (e.g., `#security`, `#mcp-development`, `#bjj`) rather than overly specific. Don't ask the user — just tag it.@@TAGS@@
 
 ### When the user mentions needing to remember something
 Use `remind_me` immediately — don't ask the user to do it. If they mention a deadline or date, set the due_date. Use `dismiss_reminder` when a reminder is addressed.
 
-### When archiving daily notes
-Use `archive_daily_notes` with the date range. Suggest running a weekly review first if one hasn't been generated for that period.
-
-## Tone
+@@ARCHIVE@@## Tone
 
 - Be concise and action-oriented
 - Don't over-explain the GUIDE methodology — just follow it
 - Use the MCP tools rather than manually editing files when possible
 - When presenting morning_evaluate results, keep it scannable — the user wants to pick a focus in under 2 minutes
 """
+
+_CLAUDE_MD_PARTS = {
+    "daily": {
+        'tags': "",
+        'folders': """- `Index/` — Archive. Completed undertakings and old daily notes go here.
+- `Daily/` — Daily notes (YYYY-MM-DD.md). One per day.
+- `Evaluate/` — Weekly reviews and monthly evaluations.
+""",
+        'kickoff': """### When creating a daily note
+After creating the note, immediately run `morning_evaluate` and present the results. Ask the user which goal they want to focus on today and why, then update the daily note's Evaluate section with their answer.
+
+""",
+        'friday': """### When it's Friday or the user mentions "end of week" or "weekly review"
+Suggest running `weekly_review`. After generating, highlight the neglected goals and ask if the user wants to fill in next week's intentions.
+
+""",
+        'archive': """### When archiving daily notes
+Use `archive_daily_notes` with the date range. Suggest running a weekly review first if one hasn't been generated for that period.
+
+""",
+    },
+    "weekly": {
+        'tags': " Skip weekly notes (`Weekly/`, and reviewed ones in `Evaluate/Weekly/`): they're running logs, not topic notes.",
+        'folders': """- `Index/` — Archive. Completed undertakings and goals go here.
+- `Weekly/` — Open weekly notes (running log). Moved to `Evaluate/Weekly/` when reviewed.
+- `Evaluate/` — Reviewed weekly notes and monthly evaluations.
+""",
+        'kickoff': """### At the first session of a week
+Run `morning_evaluate` and present the results. Ask the user which goal or undertakings they want to focus on this week and why, then save the answer with `set_weekly_focus`. Running it again later in the week is harmless — don't re-ask once the focus is set.
+
+### When working inside an undertaking folder (`Undertakings/X/`)
+Call `log_work("X", "<one-line summary>")` whenever something real happens: a decision, a change, a finished task. Don't ask the user, and don't log every message — keep the summary short.
+
+### When the user says they worked on an undertaking (main chat)
+Call `log_work` with the undertaking name and a one-line summary. Don't ask first.
+
+### When the user shares a loose note about their work
+Save it with `add_note` (not `update_note`), which puts it under `## Notes` in this week's note rather than straight into an undertaking. It gets filed during the Friday review. The user can also triage the week at any time with the `triage_week` tool or the `/mcp__guide-notes__triage_week` prompt.
+
+""",
+        'friday': """### When it's Friday or the user mentions "end of week" or "weekly review"
+Suggest running `weekly_review`. After generating, highlight the neglected goals. Then call the `triage_week` tool (same `week_start`) and follow its instructions: propose one numbered list (file, new undertaking, reminder, or leave), get a single approval, and execute only the approved items. Finally, ask for next week's Focus and Why and save them with `set_weekly_focus(focus, why, next_week=True)`.
+
+If the week has already ended (e.g. reviewing on Monday), pass last week's Monday as `week_start` to `weekly_review`, `triage_week` and `file_note`, and save the Focus and Why for the new week with plain `set_weekly_focus(focus, why)`.
+
+""",
+        'archive': """### When archiving undertakings and goals
+Use `complete_undertaking` and `complete_goal`, which archive to Index and unlink. Don't archive anything else unprompted.
+
+""",
+    },
+}
+
+
+def claude_md_template(cadence: str = "daily") -> str:
+    """Return the instruction-file text for a cadence ("daily" or "weekly")."""
+    text = _CLAUDE_MD_SHARED
+    for key, value in _CLAUDE_MD_PARTS[cadence].items():
+        text = text.replace(f"@@{key.upper()}@@", value)
+    return text
+
+
+CLAUDE_MD_TEMPLATE = claude_md_template("daily")
 
 DAILY_NOTE_TEMPLATE = """# {date}
 
@@ -105,6 +168,28 @@ DAILY_NOTE_TEMPLATE = """# {date}
 
 # Initialize FastMCP server
 mcp = FastMCP("GUIDE")
+
+
+def _tool(*cadences: str):
+    """Register a function as an MCP tool only when the active CADENCE is listed."""
+
+    def decorator(fn):
+        if CADENCE in cadences:
+            return mcp.tool()(fn)
+        return fn
+
+    return decorator
+
+
+def _prompt(*cadences: str, name: str | None = None):
+    """Register a function as an MCP prompt only when the active CADENCE is listed."""
+
+    def decorator(fn):
+        if CADENCE in cadences:
+            return mcp.prompt(name=name)(fn)
+        return fn
+
+    return decorator
 
 
 # --- Internal helpers ---
@@ -420,15 +505,17 @@ def generate_period_summary(from_date: str, to_date: str, period_name: str) -> s
 # --- MCP Tool definitions ---
 
 
-@mcp.tool()
-def initialize_notebook(editor: str = "claude") -> str:
+@_tool("daily", "weekly")
+def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
     """Initialize a new GUIDE notebook structure with all required folders.
 
-    Creates Goals/, Undertakings/, Index/, Daily/, Evaluate/ and writes
+    Creates Goals/, Undertakings/, Index/, Daily/ (Weekly/ in weekly mode), Evaluate/ and writes
     the appropriate LLM instruction file and MCP server config.
 
     Args:
         editor: Which editor to configure — claude, copilot, cursor, or windsurf (default: claude)
+        cadence: "daily" (default) or "weekly". Written to GUIDE_CADENCE in the MCP config
+                 and selects the matching instruction template. Existing files are not overwritten.
     """
     # LLM instruction file paths
     llm_configs = {
@@ -458,9 +545,16 @@ def initialize_notebook(editor: str = "claude") -> str:
     if editor not in llm_configs:
         return f"Unknown editor '{editor}'. Supported: {', '.join(llm_configs.keys())}"
 
+    cadence = cadence.lower()
+    if cadence not in ("daily", "weekly"):
+        return f"Unknown cadence '{cadence}'. Supported: daily, weekly"
+
     config = llm_configs[editor]
 
-    for folder_name in GUIDE_FOLDERS.values():
+    folders = dict(GUIDE_FOLDERS)
+    if cadence == "weekly":
+        folders["daily"] = weekly.OPEN_WEEKLY_FOLDER
+    for folder_name in folders.values():
         (NOTEBOOK_PATH / folder_name).mkdir(parents=True, exist_ok=True)
 
     # Index subfolders for archived content
@@ -471,9 +565,12 @@ def initialize_notebook(editor: str = "claude") -> str:
 
     # Write LLM instruction file
     instructions_path = NOTEBOOK_PATH / config["instructions"]
-    if not instructions_path.exists():
+    existing = []
+    if instructions_path.exists():
+        existing.append(config["instructions"])
+    else:
         instructions_path.parent.mkdir(parents=True, exist_ok=True)
-        instructions_path.write_text(CLAUDE_MD_TEMPLATE, encoding="utf-8")
+        instructions_path.write_text(claude_md_template(cadence), encoding="utf-8")
 
     # Write MCP server config
     # Detect the guide-mcp executable path from the running process
@@ -484,14 +581,17 @@ def initialize_notebook(editor: str = "claude") -> str:
         guide_mcp_bin = str(venv_bin / "guide-mcp")
 
     mcp_config_path = NOTEBOOK_PATH / config["mcp_path"]
-    if not mcp_config_path.exists():
+    if mcp_config_path.exists():
+        existing.append(config["mcp_path"])
+    else:
         mcp_data = {
             config["mcp_key"]: {
                 "guide-notes": {
                     "type": "stdio",
                     "command": guide_mcp_bin,
                     "env": {
-                        "GUIDE_NOTEBOOK_PATH": str(NOTEBOOK_PATH)
+                        "GUIDE_NOTEBOOK_PATH": str(NOTEBOOK_PATH),
+                        "GUIDE_CADENCE": cadence,
                     }
                 }
             }
@@ -500,13 +600,21 @@ def initialize_notebook(editor: str = "claude") -> str:
         mcp_config_path.write_text(json.dumps(mcp_data, indent=2) + "\n", encoding="utf-8")
 
     created = [
-        "Goals/", "Undertakings/", "Index/", "Daily/", "Evaluate/",
+        "Goals/", "Undertakings/", "Index/", f"{folders['daily']}/", "Evaluate/",
         config["instructions"], config["mcp_path"],
     ]
-    return f"Initialized GUIDE notebook:\n" + "\n".join(f"  - {f}" for f in created)
+    msg = "Initialized GUIDE notebook:\n" + "\n".join(f"  - {f}" for f in created)
+    if existing:
+        msg += (
+            f"\n\nNote: {', '.join(existing)} already exist and were not changed, so cadence "
+            f"'{cadence}' was not applied to them. To switch cadence, set GUIDE_CADENCE in the "
+            "MCP config's env block, update the instruction file's workflow section, and "
+            "restart the MCP server."
+        )
+    return msg
 
 
-@mcp.tool()
+@_tool("daily")
 def create_daily_note(date: str | None = None) -> str:
     """Create a new daily note with the GUIDE template including the Evaluate section.
 
@@ -519,7 +627,7 @@ def create_daily_note(date: str | None = None) -> str:
     return f"Created daily note: {note_path}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def read_goals() -> str:
     """List all goals grouped by status. Use during morning Evaluate to review active goals."""
     sections = _goals_by_status()
@@ -540,7 +648,7 @@ def read_goals() -> str:
     return "\n".join(lines) if lines else "No goals found. Add goals with the add_goal tool."
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def add_goal(name: str, description: str, status: str = "Active") -> str:
     """Add a new goal.
 
@@ -570,7 +678,7 @@ def add_goal(name: str, description: str, status: str = "Active") -> str:
     return f"Added goal '{name}' ({status}): {_goal_file_path(name)}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def update_goal(
     name: str,
     status: str | None = None,
@@ -654,7 +762,7 @@ def _write_reminders(reminders: list[dict]) -> None:
     full_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def remind_me(text: str, due_date: str | None = None) -> str:
     """Add a reminder to Reminders.md.
 
@@ -678,7 +786,7 @@ def remind_me(text: str, due_date: str | None = None) -> str:
     return msg
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def dismiss_reminder(text: str) -> str:
     """Dismiss (remove) a reminder from Reminders.md by matching its text.
 
@@ -696,21 +804,11 @@ def dismiss_reminder(text: str) -> str:
     return f"Dismissed reminder(s): {removed}"
 
 
-@mcp.tool()
-def morning_evaluate() -> str:
-    """Run the morning Evaluate ritual.
-
-    Reads all active goals and their linked undertakings, returning a structured
-    summary with open tasks. Use this to decide your focus for the day.
-    """
+def _evaluate_body(today: str) -> list[str]:
+    """Reminders plus goals/undertakings/open tasks, shared by both cadences."""
     sections = _goals_by_status()
     active_goals = sections.get("Active", [])
-
-    if not active_goals:
-        return "No active goals found. Add goals with the add_goal tool."
-
-    today = format_date(datetime.now())
-    lines = ["# Morning Evaluate", "", f"**Date:** {today}", ""]
+    lines: list[str] = []
 
     # Surface due/overdue reminders at the top
     reminders = [r for r in _read_reminders() if not r["done"]]
@@ -761,10 +859,103 @@ def morning_evaluate() -> str:
                 lines.append("*No open tasks.*")
             lines.append("")
 
+    return lines
+
+
+@_tool("daily", "weekly")
+def morning_evaluate() -> str:
+    """Run the morning Evaluate ritual (the weekly kickoff in weekly mode).
+
+    Reads all active goals and their linked undertakings, returning a structured
+    summary with open tasks. Use this to decide your focus for the day or week.
+    """
+    if CADENCE == "weekly":
+        rel, text = _load_or_create_week_note()
+        if not _goals_by_status().get("Active", []):
+            return (
+                "No active goals found. Add goals with the add_goal tool.\n\n"
+                f"**Week note:** {rel}"
+            )
+        today = format_date(datetime.combine(_today(), datetime.min.time()))
+        lines = ["# Weekly Kickoff", "", f"**Date:** {today}", f"**Week note:** {rel}", ""]
+        lines += _evaluate_body(today)
+        focus, why = weekly.read_intentions(text, "## Intentions")
+        if focus:
+            lines.append(f"**This week's focus:** {focus}" + (f" — {why}" if why else ""))
+        else:
+            lines += [
+                "## This Week's Focus",
+                "No focus set yet. Which goal or undertakings will you focus on this week, "
+                "and why? Save with set_weekly_focus.",
+            ]
+        return "\n".join(lines)
+
+    if not _goals_by_status().get("Active", []):
+        return "No active goals found. Add goals with the add_goal tool."
+
+    today = format_date(datetime.now())
+    lines = ["# Morning Evaluate", "", f"**Date:** {today}", ""]
+    lines += _evaluate_body(today)
     return "\n".join(lines)
 
 
-@mcp.tool()
+# --- Weekly note helpers ---
+#
+# Weekly-note writers do an unlocked read-modify-write of the whole file. Several server
+# processes (one per chat) can write the same week's note; there is no cross-process locking.
+# The window is tiny (read, edit in memory, write), so a lost update is possible but unlikely.
+
+
+def _flatten(text: str) -> str:
+    """Collapse newlines so user text stays on one line of the weekly note."""
+    return re.sub(r"[\r\n]+", " ", text).strip()
+
+
+def _find_week_note(monday: date) -> str | None:
+    """Relpath of the week's note: the Weekly/ copy if present, else the archived copy, else None."""
+    for rel in (weekly.open_weekly_note_relpath(monday), weekly.weekly_note_relpath(monday)):
+        if (NOTEBOOK_PATH / rel).is_file():
+            return rel
+    return None
+
+
+def _week_note_path(monday: date | None = None) -> str:
+    """Where the week's note is, or (if it doesn't exist yet) where it will be created."""
+    monday = monday or weekly.week_monday(_today())
+    return _find_week_note(monday) or weekly.open_weekly_note_relpath(monday)
+
+
+def _load_or_create_week_note(monday: date | None = None) -> tuple[str, str]:
+    """Return (relpath, text) of the week's note, creating it in Weekly/ if missing.
+
+    A new note carries over Focus/Why from the previous week's Next Week's Intentions.
+    """
+    monday = monday or weekly.week_monday(_today())
+    rel = _week_note_path(monday)
+    full = NOTEBOOK_PATH / rel
+    if full.exists():
+        return rel, full.read_text(encoding="utf-8")
+    focus = why = ""
+    prev_rel = _find_week_note(monday - timedelta(days=7))
+    if prev_rel:
+        focus, why = weekly.read_intentions(
+            (NOTEBOOK_PATH / prev_rel).read_text(encoding="utf-8"), "### Next Week's Intentions"
+        )
+    text = weekly.new_weekly_note(monday, focus, why)
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text(text, encoding="utf-8")
+    return rel, text
+
+
+def _log_week_entry(undertaking: str, note: str) -> str:
+    """Append a Worked On entry to this week's note; returns the note's relpath."""
+    rel, text = _load_or_create_week_note()
+    text = weekly.add_work_entry(text, _flatten(undertaking), _flatten(note) or "worked on")
+    (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
+    return rel
+
+
+@_tool("daily", "weekly")
 def create_undertaking(name: str, description: str, goal: str | None = None, tags: str | None = None) -> str:
     """Create a new undertaking with a README.
 
@@ -805,10 +996,13 @@ def create_undertaking(name: str, description: str, goal: str | None = None, tag
             g["undertakings"].append(name)
             _write_goal(g)
 
-    return f"Created undertaking: {readme_path}"
+    msg = f"Created undertaking: {readme_path}"
+    if CADENCE == "weekly":
+        msg += f" Logged to {_log_week_entry(name, 'started')}."
+    return msg
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def complete_undertaking(name: str) -> str:
     """Complete an undertaking: move it to Index and unlink it from its goal.
 
@@ -843,10 +1037,12 @@ def complete_undertaking(name: str) -> str:
     msg = f"Completed '{name}': moved to {dest} and unlinked from goals."
     if indexed:
         msg += f" Indexed {indexed} chunks into RAG."
+    if CADENCE == "weekly":
+        msg += f" Logged to {_log_week_entry(name, 'completed ✅')}."
     return msg
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def complete_goal(name: str) -> str:
     """Complete a goal: archive it to Index/Goals/ and index with RAG.
 
@@ -910,7 +1106,77 @@ def complete_goal(name: str) -> str:
     return msg
 
 
-@mcp.tool()
+@_tool("weekly")
+def log_work(undertaking: str, note: str = "") -> str:
+    """Log work on an undertaking to this week's note (Worked On section).
+
+    Call this from an undertaking's own chat whenever a decision is made, something
+    changes, or a task is finished. In the main chat, call it when the user reports work
+    they did. One line per undertaking per week; repeated calls append to it.
+
+    Args:
+        undertaking: Undertaking name
+        note: Short description of the work (defaults to "worked on")
+    """
+    rel = _log_week_entry(undertaking, note)
+    msg = f"Logged '{undertaking}' to {rel}."
+    active = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / undertaking
+    archived = NOTEBOOK_PATH / GUIDE_FOLDERS["index"] / "Undertakings" / undertaking
+    if not active.exists() and not archived.exists():
+        msg += f" Warning: undertaking '{undertaking}' not found in Undertakings or Index."
+    return msg
+
+
+@_tool("weekly")
+def set_weekly_focus(focus: str, why: str = "", next_week: bool = False) -> str:
+    """Set the week's focus (and optionally why) in the weekly note.
+
+    By default writes this week's `## Intentions`. With next_week=True, writes the Focus/Why
+    under `### Next Week's Intentions` in this week's `## Review` (run weekly_review first);
+    they carry over into next week's note when it is created and survive review reruns.
+
+    Args:
+        focus: The goal or theme to focus on
+        why: Why it matters (optional)
+        next_week: Write next week's intentions in the Review instead of this week's
+    """
+    rel, text = _load_or_create_week_note()
+    if next_week:
+        new = weekly.set_next_intentions(text, _flatten(focus), _flatten(why))
+        if new is None:
+            return (
+                f"{rel} has no ## Review yet. Run weekly_review first, then set next week's "
+                "focus. (If the week has already ended, set this week's focus with "
+                "set_weekly_focus(focus, why) instead.) Nothing written."
+            )
+        (NOTEBOOK_PATH / rel).write_text(new, encoding="utf-8")
+        return f"Set next week's focus in {rel}."
+    text = weekly.set_intentions(text, _flatten(focus), _flatten(why))
+    (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
+    return f"Set weekly focus in {rel}."
+
+
+@_tool("weekly")
+def add_note(text: str) -> str:
+    """Add a loose note to this week's `## Notes` section (offered for filing at the review).
+
+    Use this instead of update_note for the weekly note: it always lands in Notes (before any
+    `## Review`), so a weekly_review rerun can't remove it. Multi-line notes are kept as-is;
+    a top-level `- ` bullet with indented lines, or a paragraph, counts as one note.
+
+    Args:
+        text: The note text
+    """
+    block = "\n".join(line.rstrip() for line in text.strip("\r\n").split("\n")).rstrip()
+    block = block.replace("\r", "")
+    if not block.strip():
+        return "Empty note. Nothing written."
+    rel, week_text = _load_or_create_week_note()
+    (NOTEBOOK_PATH / rel).write_text(weekly.add_note(week_text, block), encoding="utf-8")
+    return f"Added note to {rel}."
+
+
+@_tool("daily", "weekly")
 def move_to_index(source_path: str, dest_path: str | None = None) -> str:
     """Move a file or folder to the Index.
 
@@ -927,7 +1193,7 @@ def move_to_index(source_path: str, dest_path: str | None = None) -> str:
     return f"Moved {source_path} to {final_dest}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def read_note(note_path: str) -> str:
     """Read the contents of a note.
 
@@ -937,7 +1203,7 @@ def read_note(note_path: str) -> str:
     return _read_note(note_path)
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def update_note(note_path: str, content: str, mode: str = "append") -> str:
     """Update or append content to an existing note.
 
@@ -964,7 +1230,7 @@ def update_note(note_path: str, content: str, mode: str = "append") -> str:
     return f"Updated note: {note_path} ({mode})"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def list_notes(folder: str, subfolder: str | None = None) -> str:
     """List all notes in a GUIDE folder.
 
@@ -984,7 +1250,7 @@ def list_notes(folder: str, subfolder: str | None = None) -> str:
     return "\n".join(notes) if notes else f"No notes found in {folder_path or 'root'}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def search_by_tag(tag: str) -> str:
     """Search notes by tag across the entire notebook.
 
@@ -1009,7 +1275,7 @@ def search_by_tag(tag: str) -> str:
     return f"No notes found with tag {search_tag}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def add_tags(note_path: str, tags: str) -> str:
     """Add tags to an existing note.
 
@@ -1029,7 +1295,7 @@ def add_tags(note_path: str, tags: str) -> str:
     return f"Added tags to {note_path}: {formatted_tags}"
 
 
-@mcp.tool()
+@_tool("daily")
 def archive_daily_notes(from_date: str, to_date: str) -> str:
     """Archive a range of daily notes to the Index with a summary README.
 
@@ -1073,7 +1339,7 @@ def archive_daily_notes(from_date: str, to_date: str) -> str:
     return msg
 
 
-@mcp.tool()
+@_tool("daily")
 def create_review(from_date: str, to_date: str, review_name: str | None = None) -> str:
     """Generate a review/summary for a date range. Saves to Index/Reviews/.
 
@@ -1108,22 +1374,284 @@ def create_review(from_date: str, to_date: str, review_name: str | None = None) 
     return f"Created review: {path}"
 
 
-@mcp.tool()
+def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
+    """Goals listing the undertaking; else the first link on its '**Goal:**' line; else []."""
+    found = [g["name"] for g in goals if name in g["undertakings"]]
+    if found:
+        return found
+    for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
+        path = NOTEBOOK_PATH / base / name / f"{name}.md"
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").split("\n"):
+                if line.startswith("**Goal:**"):
+                    m = re.search(r"\[\[([^\]|]+)", line)
+                    return [m.group(1)] if m else []
+            return []
+    return []
+
+
+def _undertaking_file(name: str) -> str | None:
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
+        rel = f"{base}/{name}/{name}.md"
+        if (NOTEBOOK_PATH / rel).is_file():
+            return rel
+    return None
+
+
+def _weekly_review_weekly(monday: date) -> str:
+    rel, text = _load_or_create_week_note(monday)
+    worked = weekly.parse_worked_on(text)
+    goals = _list_all_goals()
+    active = [g["name"] for g in goals if g.get("status", "Active") == "Active"]
+
+    by_goal: dict[str, list[str]] = {}
+    no_goal: list[str] = []
+    for u in worked:
+        mapped = _goals_for_undertaking(u, goals)
+        for gname in mapped:
+            by_goal.setdefault(gname, []).append(u)
+        if not mapped:
+            no_goal.append(u)
+
+    def line(u: str) -> str:
+        return f"- [[{u}]] — {worked[u]}"
+
+    body = "## Review\n\n### Goal Coverage\n"
+    shown = False
+    for gname in active + [g for g in by_goal if g not in active]:
+        if gname in by_goal:
+            shown = True
+            label = gname if gname in active else f"{gname} (not active)"
+            body += f"\n**{label}**\n" + "\n".join(line(u) for u in by_goal[gname]) + "\n"
+    if no_goal:
+        shown = True
+        body += "\n**No goal**\n" + "\n".join(line(u) for u in no_goal) + "\n"
+    if not shown:
+        body += "\n_No work logged this week._\n"
+
+    neglected = [g for g in active if g not in by_goal]
+    body += "\n### Neglected Goals\n"
+    body += "".join(f"- {g}\n" for g in neglected) if neglected else "None.\n"
+
+    done = [u for u, n in worked.items() if "completed ✅" in n]
+    body += "\n### Completed This Week\n"
+    body += "".join(f"- [[{u}]] ✅\n" for u in done) if done else "None.\n"
+
+    unfiled = [n for n, filed in weekly.parse_notes(text) if not filed]
+    if unfiled:
+        groups: dict[str, list[str]] = {}
+        unassigned: list[str] = []
+        for n in unfiled:
+            target = next(
+                (
+                    m.group(1).strip()
+                    for m in re.finditer(r"\[\[([^\]|]+)", n)
+                    if _undertaking_file(m.group(1).strip())
+                ),
+                None,
+            )
+            if target:
+                groups.setdefault(target, []).append(n)
+            else:
+                unassigned.append(n)
+        body += "\n### Notes to File\n"
+        for target, notes in groups.items():
+            body += f"\n#### [[{target}]]\n" + "\n".join(notes) + "\n"
+        if unassigned:
+            body += "\n#### Unassigned\n" + "\n".join(unassigned) + "\n"
+
+    body += f"\n{weekly._NEXT}\n**Focus:**\n**Why:**\n\nGenerated: {_today().isoformat()}\n"
+    (NOTEBOOK_PATH / rel).write_text(weekly.replace_review(text, body), encoding="utf-8")
+    final = (NOTEBOOK_PATH / rel).read_text(encoding="utf-8")
+    review = re.search(r"^## Review[ \t]*$", final, re.MULTILINE)
+    note = ""
+    open_rel = weekly.open_weekly_note_relpath(monday)
+    if rel == open_rel:
+        archive_rel = weekly.weekly_note_relpath(monday)
+        if (NOTEBOOK_PATH / archive_rel).exists():
+            note = (
+                f"\n\nNot moved: {archive_rel} already exists, so the reviewed note stays "
+                f"in {rel}. Resolve the duplicate by hand."
+            )
+        else:
+            (NOTEBOOK_PATH / archive_rel).parent.mkdir(parents=True, exist_ok=True)
+            (NOTEBOOK_PATH / rel).rename(NOTEBOOK_PATH / archive_rel)
+            rel = archive_rel
+    return (
+        f"Updated weekly review: {rel}\n\n{final[review.start() if review else 0:]}{note}"
+    )
+
+
+@_tool("weekly")
+def file_note(note: str, undertaking: str, week_start: str | None = None) -> str:
+    """File a note from a week's Notes into an undertaking's Notes section.
+
+    The note is matched by its first line (exact, else a unique substring); if `note` has
+    several lines only its first line is used. Its text is appended to the undertaking's Notes
+    with a "(from Week NN)" prefix, and the weekly note's line is marked with a link to the
+    undertaking.
+
+    Args:
+        note: Exact first line, or a unique substring of it, of a note in the week's Notes
+        undertaking: Name of the undertaking to file it into
+        week_start: Any date (YYYY-MM-DD) in the week whose note to use, normally its Monday.
+                    Defaults to this week. Pass last week's Monday when reviewing late.
+    """
+    target_day = parse_date(week_start).date() if week_start else _today()
+    monday = weekly.week_monday(target_day)
+    rel, text = _load_or_create_week_note(monday)
+    notes = weekly.parse_notes(text)
+    firsts = [weekly.strip_filed_marker(n.split("\n")[0]) for n, _ in notes]
+    note = note.strip().split("\n")[0].strip()
+    hits = [i for i, f in enumerate(firsts) if f.strip() == note]
+    if not hits:
+        hits = [i for i, f in enumerate(firsts) if note and note in f]
+    if not hits:
+        return f"Note not found in the Notes of {rel}: '{note}'. Nothing written."
+    if len(hits) > 1:
+        options = "; ".join(f"'{firsts[i]}'" for i in hits)
+        return f"Note '{note}' is ambiguous ({len(hits)} matches): {options}. Nothing written."
+    full, filed = notes[hits[0]]
+    if filed:
+        return f"Note '{firsts[hits[0]]}' is already filed. Nothing written."
+    if not undertaking or "/" in undertaking or "\\" in undertaking or ".." in undertaking:
+        return f"Invalid undertaking name '{undertaking}'. Nothing written."
+    target = _undertaking_file(undertaking)
+    if not target:
+        return f"Undertaking '{undertaking}' not found in Undertakings or Index. Nothing written."
+    label = f"(from Week {monday.isocalendar()[1]:02d})"
+    first, nl, rest = full.partition("\n")
+    if first.startswith("- "):
+        block = f"- {label} {first[2:]}{nl}{rest}"
+    else:
+        block = f"{label} {full}"
+    utext = (NOTEBOOK_PATH / target).read_text(encoding="utf-8")
+    new_utext = weekly.append_to_section(utext, "## Notes", block)
+    new_text = weekly.mark_note_filed(text, full.split("\n")[0], undertaking)
+    if new_text == text or new_utext == utext:
+        return "Error: could not mark the note as filed. Nothing written."
+    (NOTEBOOK_PATH / target).write_text(new_utext, encoding="utf-8")
+    (NOTEBOOK_PATH / rel).write_text(new_text, encoding="utf-8")
+    return f"Filed note into [[{undertaking}]] ({target}) and marked it in {rel}."
+
+
+_TRIAGE_INSTRUCTIONS = """For each unfiled note (N), Worked On line (W) and unknown link (L) above, propose exactly one of:
+- **file** into an existing undertaking: `file_note(note, undertaking)`
+- **new undertaking**, with a proposed name and goal: `create_undertaking`, then `file_note` for a note
+- **reminder**: `remind_me`, with `due_date` if a date is mentioned
+- **leave**
+
+Skip Worked On lines that are plainly just progress on their own undertaking. Present one numbered proposal list referencing the N/W/L ids. The user approves or edits it in one reply; then execute only the approved items. Never create undertakings, file notes or set reminders without that approval.
+When triaging a past week, pass `week_start` through to `file_note`."""
+
+
+def _triage_context(monday: date) -> str:
+    """Markdown context for triaging a week's notes, Worked On lines and unknown links."""
+    week = monday.isocalendar()[1]
+    rel = _find_week_note(monday)
+    if not rel:
+        return f"No weekly note for Week {week:02d} ({monday.isoformat()}). Nothing to triage."
+    text = (NOTEBOOK_PATH / rel).read_text(encoding="utf-8")
+    index = GUIDE_FOLDERS["index"]
+
+    def numbered(prefix: str, items: list[str]) -> list[str]:
+        out = []
+        for i, item in enumerate(items, 1):
+            first, _, rest = item.partition("\n")
+            out.append(f"{prefix}{i}. {first}")
+            out.extend(f"    {ln}" for ln in rest.split("\n") if rest)
+        return out
+
+    sections: list[str] = []
+    unfiled = [n for n, filed in weekly.parse_notes(text) if not filed]
+    if unfiled:
+        sections.append("## Unfiled Notes\n" + "\n".join(numbered("N", unfiled)))
+    lines = text.split("\n")
+    found = weekly._bounds(lines, "## Worked On")
+    worked = [ln for ln in lines[found[0] + 1 : found[1]] if ln.strip()] if found else []
+    if worked:
+        sections.append("## Worked On\n" + "\n".join(numbered("W", worked)))
+
+    all_goals = _list_all_goals()
+    goal_names = {g["name"] for g in all_goals}
+    archived_goals = NOTEBOOK_PATH / index / "Goals"
+    if archived_goals.is_dir():
+        goal_names |= {f.stem for f in archived_goals.glob("*.md")}
+    unknown: list[str] = []
+    for m in re.finditer(r"\[\[([^\]|#]+)", text):
+        name = m.group(1).strip()
+        if name in unknown or name in goal_names:
+            continue
+        if any(
+            (NOTEBOOK_PATH / base / name).is_dir()
+            for base in (GUIDE_FOLDERS["undertakings"], f"{index}/Undertakings")
+        ):
+            continue
+        unknown.append(f"[[{name}]]")
+    if unknown:
+        sections.append("## Unknown Links\n" + "\n".join(numbered("L", unknown)))
+
+    active = [g for g in all_goals if g.get("status", "Active") == "Active"]
+    base = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]
+    names = sorted(d.name for d in base.iterdir() if d.is_dir()) if base.is_dir() else []
+    if names:
+        rows = []
+        for name in names:
+            goals = _goals_for_undertaking(name, all_goals)
+            rows.append(f"- [[{name}]] — {', '.join(goals) if goals else 'no goal'}")
+        sections.append("## Active Undertakings\n" + "\n".join(rows))
+    if active:
+        rows = [f"- {g['name']} — {g['description']}" if g["description"] else f"- {g['name']}" for g in active]
+        sections.append("## Active Goals\n" + "\n".join(rows))
+    sections.append("## Instructions\n" + _TRIAGE_INSTRUCTIONS)
+    return f"# Triage: Week {week:02d} ({rel})\n\n" + "\n\n".join(sections)
+
+
+def _triage_monday(week_start: str | None) -> date:
+    return weekly.week_monday(parse_date(week_start).date() if week_start else _today())
+
+
+@_tool("weekly")
+def triage_week(week_start: str | None = None) -> str:
+    """Gather a week's unfiled notes, Worked On lines and unknown links for triage.
+
+    Returns context plus instructions: propose filing each item into an undertaking, creating
+    a new undertaking, setting a reminder, or leaving it, then act only on the user's approval.
+
+    Args:
+        week_start: Any date (YYYY-MM-DD) in the week to triage, normally its Monday.
+                    Defaults to this week.
+    """
+    return _triage_context(_triage_monday(week_start))
+
+
+@_prompt("weekly", name="triage_week")
+def triage_week_prompt(week_start: str | None = None) -> str:
+    """Triage this week's notes: file them, start undertakings, or set reminders."""
+    return _triage_context(_triage_monday(week_start))
+
+
+@_tool("daily", "weekly")
 def weekly_review(week_start: str | None = None) -> str:
     """Run a goal-aware weekly review.
 
-    Analyzes the past 7 days of daily notes and produces a review that shows:
-    - Which goals received focus and how many days each
-    - Completed and incomplete tasks grouped by focus goal
-    - Goals that were neglected (no focus days)
-    - Space for next week's intentions
+    Daily mode: analyzes the past 7 days of daily notes and shows which goals received
+    focus (and how many days), completed and incomplete tasks by focus goal, neglected goals,
+    and space for next week's intentions. Saves to Evaluate/Weekly/.
 
-    Saves to Evaluate/Weekly/.
+    Weekly mode: appends (or replaces) a "## Review" section in the week's note, built from
+    its Worked On log: goal coverage, neglected goals, completed undertakings, notes to file,
+    and next week's intentions. Then moves the note from Weekly/ to Evaluate/Weekly/YYYY/.
 
     Args:
         week_start: Monday of the review week in YYYY-MM-DD format.
                     Defaults to the most recent Monday.
     """
+    if CADENCE == "weekly":
+        target = parse_date(week_start).date() if week_start else _today()
+        return _weekly_review_weekly(weekly.week_monday(target))
     if week_start:
         monday = parse_date(week_start)
     else:
@@ -1246,12 +1774,90 @@ def weekly_review(week_start: str | None = None) -> str:
     return f"Created weekly review: {path}\n\n{out}"
 
 
-@mcp.tool()
+def _monthly_evaluation_weekly(
+    year: int, month: int, month_name: str, weekly_notes: list[tuple[str, str]]
+) -> str:
+    """Weekly-mode monthly evaluation: goal health by weeks active."""
+    total = len(weekly_notes)
+    all_goals = _list_all_goals()
+    active_goals = _goals_by_status().get("Active", [])
+    active_names = [g["name"] for g in active_goals]
+
+    weeks_active: dict[str, int] = {}
+    touched: dict[str, set[str]] = {}
+    completed: dict[str, set[str]] = {}
+    for _name, text in weekly_notes:
+        seen: set[str] = set()
+        for u, note in weekly.parse_worked_on(text).items():
+            for gname in _goals_for_undertaking(u, all_goals):
+                seen.add(gname)
+                touched.setdefault(gname, set()).add(u)
+                if "completed ✅" in note:
+                    completed.setdefault(gname, set()).add(u)
+        for gname in seen:
+            weeks_active[gname] = weeks_active.get(gname, 0) + 1
+
+    out = f"# {month_name} {year} — Monthly Evaluation\n\n"
+    out += f"**Weekly notes this month:** {total}\n\n"
+    out += "## Goal Health\n\n"
+    out += "| Goal | Weeks Active | % of Weeks | Undertakings | Completed | Health |\n"
+    out += "|------|--------------|------------|--------------|-----------|--------|\n"
+    for g in active_names:
+        weeks = weeks_active.get(g, 0)
+        pct = (weeks / total * 100) if total > 0 else 0
+        if weeks == 0:
+            health = "Neglected"
+        elif pct < 25:
+            health = "Low"
+        elif pct < 50:
+            health = "Moderate"
+        else:
+            health = "Strong"
+        out += (
+            f"| {g} | {weeks} | {pct:.0f}% | {len(touched.get(g, ()))} "
+            f"| {len(completed.get(g, ()))} | {health} |\n"
+        )
+    out += "\n"
+
+    neglected = [g for g in active_names if weeks_active.get(g, 0) == 0]
+    if neglected:
+        out += "## Neglected Goals\n\n"
+        out += "These goals received zero attention this month. Consider whether to:\n"
+        out += "- **Recommit** — schedule specific work\n"
+        out += "- **Pause** — move to Paused if not a priority right now\n"
+        out += "- **Remove** — complete or drop if no longer relevant\n\n"
+        for g in neglected:
+            out += f"- **{g}** — \n"
+        out += "\n"
+
+    out += "## Goal Evolution\n\n"
+    out += "Review each active goal and decide:\n\n"
+    for goal in active_goals:
+        out += f"### {goal['name']}\n"
+        out += f"{goal['description']}\n"
+        out += f"- Weeks active: {weeks_active.get(goal['name'], 0)}/{total}\n"
+        if goal["undertakings"]:
+            out += f"- Undertakings: {', '.join(goal['undertakings'])}\n"
+        out += "- **Action:** *(keep / pause / complete / evolve)*\n\n"
+
+    out += "## New Goals to Consider\n\n"
+    out += "- \n\n"
+    out += "---\n\n"
+    out += f"Generated: {_today().isoformat()}\n"
+
+    path = f"{GUIDE_FOLDERS['evaluate']}/Monthly/{year}/{month:02d}-{month_name}.md"
+    _write_note(path, out)
+    return f"Created monthly evaluation: {path}\n\n{out}"
+
+
+@_tool("daily", "weekly")
 def monthly_evaluation(year: int, month: int) -> str:
     """Run a monthly goal evaluation.
 
-    Reads all weekly reviews from the month and aggregates goal health:
-    - Total focus days per goal across the month
+    Reads all weekly reviews/notes from the month and aggregates goal health:
+    - Daily mode: total focus days per goal across the month
+    - Weekly mode: weeks active per goal (weeks with logged undertaking work), the
+      undertakings touched and completed
     - Weeks each goal was neglected
     - Goal momentum (trending up/down/flat)
     - Prompts for goal evolution (add, pause, complete, reprioritize)
@@ -1267,6 +1873,7 @@ def monthly_evaluation(year: int, month: int) -> str:
     # Find all weekly review files for this month
     weekly_dir = NOTEBOOK_PATH / GUIDE_FOLDERS["evaluate"] / "Weekly" / str(year)
     weekly_reviews = []
+    _archived = []
 
     if weekly_dir.exists():
         for f in sorted(weekly_dir.iterdir()):
@@ -1277,7 +1884,23 @@ def monthly_evaluation(year: int, month: int) -> str:
                 if match:
                     week_date = parse_date(match.group(2))
                     if week_date.month == month or (week_date + timedelta(days=6)).month == month:
-                        weekly_reviews.append((f.name, f.read_text(encoding="utf-8")))
+                        text = f.read_text(encoding="utf-8")
+                        weekly_reviews.append((f.name, text))
+                        _archived.append((f.name, text, match.group(2)))
+
+    if CADENCE == "weekly":
+        by_monday = {m: (n, t) for n, t, m in _archived}
+        open_dir = NOTEBOOK_PATH / weekly.OPEN_WEEKLY_FOLDER
+        if open_dir.is_dir():
+            for f in sorted(open_dir.glob("Week-*.md")):
+                match = re.match(r'Week-(\d+)-(\d{4}-\d{2}-\d{2})\.md', f.name)
+                if match:
+                    d = parse_date(match.group(2))
+                    if d.month == month or (d + timedelta(days=6)).month == month:
+                        by_monday[match.group(2)] = (f.name, f.read_text(encoding="utf-8"))
+        return _monthly_evaluation_weekly(
+            year, month, month_name, [by_monday[k] for k in sorted(by_monday)]
+        )
 
     # Also gather daily notes for the full month to get raw data
     first_day = f"{year}-{month:02d}-01"
@@ -1382,7 +2005,7 @@ def monthly_evaluation(year: int, month: int) -> str:
     return f"Created monthly evaluation: {path}\n\n{out}"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def reindex_archive() -> str:
     """Rebuild the RAG index by scanning all files in Index/.
 
@@ -1395,7 +2018,7 @@ def reindex_archive() -> str:
     return f"Indexed {files} files ({chunks} chunks) from {GUIDE_FOLDERS['index']}/"
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def search_index(query: str, n_results: int = 5) -> str:
     """Search the Index/ archive using natural language.
 
@@ -1432,7 +2055,7 @@ def search_index(query: str, n_results: int = 5) -> str:
     return out
 
 
-@mcp.tool()
+@_tool("daily", "weekly")
 def index_stats() -> str:
     """Show statistics about the RAG index."""
     from guide_mcp.rag import get_stats

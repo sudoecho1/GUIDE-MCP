@@ -33,6 +33,7 @@ Notebook/
   Index/              # Archive (completed undertakings, old daily notes)
   Daily/              # Daily notes (YYYY-MM-DD.md)
   Evaluate/           # Weekly and monthly reviews
+                      # (weekly mode: Weekly/ holds open weeks, Evaluate/Weekly/ the reviewed ones)
 ```
 
 ## Quick Start
@@ -58,13 +59,67 @@ export GUIDE_NOTEBOOK_PATH=/path/to/your/notebook
 Then use the `initialize_notebook` tool to create the folder structure, LLM instruction file, and MCP config:
 
 ```
-initialize_notebook(editor="claude")   # or copilot, cursor, windsurf
+initialize_notebook(editor="claude")                    # or copilot, cursor, windsurf
+initialize_notebook(editor="claude", cadence="weekly")  # weekly mode (see below)
 ```
 
 This creates:
 - All five GUIDE folders
 - A `CLAUDE.md` (or equivalent) with workflow triggers
-- An MCP server config file (`.mcp.json` or equivalent)
+- An MCP server config file (`.mcp.json` or equivalent), with `GUIDE_CADENCE` set
+
+### Configuration
+
+| Variable | Description |
+|----------|-------------|
+| `GUIDE_NOTEBOOK_PATH` | Path to the notebook directory |
+| `GUIDE_CADENCE` | `daily` (default) or `weekly`. Unset or invalid values fall back to `daily`. |
+
+Set both in the `env` block of the MCP server config. `initialize_notebook` writes them for you.
+
+## Weekly Mode
+
+Set `GUIDE_CADENCE=weekly` if a note per day is more ceremony than you want. `Weekly/` replaces `Daily/`. There is one note per week, at `Weekly/Week-NN-YYYY-MM-DD.md`, created automatically the first time anything writes to it. When `weekly_review` runs, the note moves to `Evaluate/Weekly/YYYY/Week-NN-YYYY-MM-DD.md` (unreviewed weeks stay in `Weekly/`, a visible sign a review is owed; if the archive file already exists, the note stays put and the review says so):
+
+```markdown
+# Week 50 — 2026-12-07 to 2026-12-13
+
+## Intentions
+**Focus:**
+**Why:**
+
+## Worked On
+- [[Undertaking A]] — started
+- [[Undertaking B]] — scoped the redesign; wrote spec
+
+## Notes
+```
+
+**How entries arrive.** You never log by hand. `create_undertaking` and `complete_undertaking` add entries automatically. The instruction file tells the LLM to call `log_work` from an undertaking's own chat (a session started inside `Undertakings/X/`) when a decision, change, or finished task happens, and from the main chat when you say you worked on something. There is one line per undertaking per week; repeat entries append to it.
+
+**Kickoff.** At the first session of the week, `morning_evaluate` shows goals, undertakings, and open tasks, then asks for the week's focus. The answer is saved with `set_weekly_focus`. Running it again later is harmless.
+
+**Notes.** Loose notes about your work go under `## Notes` in the week's note via `add_note` (not `update_note`, which appends at the end of the file and so lands inside the Review once one exists). A note is a top-level `- ` bullet with its indented lines, or a paragraph; multi-line notes are kept as written.
+
+**Friday review.** `weekly_review` adds a `## Review` section to the same note: goal coverage, neglected goals, completed undertakings, and notes to file. On Friday the LLM then calls `triage_week` (below) and proposes one list for the whole week. After you approve, `file_note` copies each note into the undertaking's Notes section and links it from the weekly note. Then next week's Focus and Why are saved with `set_weekly_focus(focus, why, next_week=True)`, which writes them under `### Next Week's Intentions` in the Review. They survive review reruns and become the next week's Intentions when that note is created.
+
+**Triage.** `triage_week` gathers the week's unfiled notes, Worked On lines and unknown `[[links]]` (neither an undertaking nor a goal), plus active undertakings and goals. The LLM proposes one numbered list: file a note into an undertaking (`file_note`), create a new undertaking (`create_undertaking`), set a reminder (`remind_me`), or leave it. You approve or edit the list in one reply and only approved items are executed. Run it any time, either as the `triage_week` tool or as the MCP prompt (in Claude Code: `/mcp__guide-notes__triage_week`). Both take an optional `week_start`.
+
+**Late reviews.** If the week has already ended (say, reviewing on Monday), pass last week's Monday as `week_start` to `weekly_review`, `triage_week` and `file_note`, and set the new week's focus with plain `set_weekly_focus`.
+
+**Monthly.** `monthly_evaluation` scores each goal by weeks active (weeks where one of its undertakings was worked on) instead of focus days.
+
+### Switching an existing notebook
+
+`initialize_notebook` never overwrites existing files, so switching is manual:
+
+1. Add `"GUIDE_CADENCE": "weekly"` to the `env` block of the MCP config and restart the server.
+2. Replace the workflow section of the instruction file (`CLAUDE.md` or equivalent) with the weekly one. `initialize_notebook` writes only into `GUIDE_NOTEBOOK_PATH` and skips existing files, so copy the weekly rules from `_CLAUDE_MD_PARTS["weekly"]` in `src/guide_mcp/server.py`, or generate a full file by running a server with `GUIDE_NOTEBOOK_PATH` set to an empty folder and calling `initialize_notebook(cadence="weekly")` there.
+3. In daily mode, first archive remaining notes with `archive_daily_notes`, since that tool is not available in weekly mode.
+
+Existing weekly review files stay in place; weekly mode appends missing sections rather than rewriting them.
+
+Switching back from weekly to daily is not supported: daily-mode `weekly_review` and `create_review` overwrite the files at the weekly-note path.
 
 ### Wikilinks
 
@@ -93,12 +148,31 @@ Notes use `[[wikilinks]]` to connect goals and undertakings. For clickable links
 | `weekly_review` | Goal-aware weekly review with coverage scoring |
 | `monthly_evaluation` | Goal health dashboard with evolution prompts |
 
-### Daily & Archive
+### Daily & Archive (daily mode only)
 | Tool | Description |
 |------|-------------|
 | `create_daily_note` | Create today's note with the Evaluate template |
 | `archive_daily_notes` | Move daily notes to Index with summary |
 | `create_review` | Generate a review for any date range |
+
+### Weekly (weekly mode only)
+| Tool | Description |
+|------|-------------|
+| `log_work` | Log work on an undertaking to this week's note |
+| `set_weekly_focus` | Set this week's Focus and Why (`next_week=True`: next week's, in the Review) |
+| `add_note` | Add a loose note to this week's Notes |
+| `file_note` | File a note from a week's Notes into an undertaking (`week_start` for past weeks) |
+| `triage_week` | Gather a week's notes, Worked On lines and unknown links for triage (`week_start` for past weeks) |
+
+Weekly mode also registers an MCP prompt, `triage_week` (same context as the tool; `/mcp__guide-notes__triage_week` in Claude Code).
+
+### Tools by mode
+All other tools are available in both modes. `morning_evaluate`, `weekly_review`, and `monthly_evaluation` exist in both but behave per mode as described above.
+
+| Mode | Extra tools |
+|------|-------------|
+| `daily` | `create_daily_note`, `archive_daily_notes`, `create_review` |
+| `weekly` | `log_work`, `set_weekly_focus`, `add_note`, `file_note`, `triage_week` (+ prompt `triage_week`) |
 
 ### Search & Index
 | Tool | Description |
