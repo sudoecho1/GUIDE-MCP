@@ -978,7 +978,10 @@ def _load_or_create_week_note(monday: date | None = None) -> tuple[str, str]:
 def _log_week_entry(undertaking: str, note: str) -> str:
     """Append a Worked On entry to this week's note; returns the note's relpath."""
     rel, text = _load_or_create_week_note()
-    text = weekly.add_work_entry(text, _flatten(undertaking), _flatten(note) or "worked on")
+    goal = _primary_goal(_flatten(undertaking))
+    text = weekly.add_work_entry(
+        text, _flatten(undertaking), _flatten(note) or "worked on", goal=_flatten(goal) if goal else None
+    )
     (NOTEBOOK_PATH / rel).write_text(text, encoding="utf-8")
     return rel
 
@@ -1462,20 +1465,36 @@ def create_review(from_date: str, to_date: str, review_name: str | None = None) 
     return f"Created review: {path}"
 
 
-def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
-    """Goals listing the undertaking; else the first link on its '**Goal:**' line; else []."""
-    found = [g["name"] for g in goals if name in g["undertakings"]]
-    if found:
-        return found
+def _goal_line_link(name: str) -> str | None:
+    """First link on the undertaking file's '**Goal:**' line (active, else archived)."""
     for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
         path = NOTEBOOK_PATH / base / name / f"{name}.md"
         if path.is_file():
             for line in path.read_text(encoding="utf-8").split("\n"):
                 if line.startswith("**Goal:**"):
                     m = re.search(r"\[\[([^\]|]+)", line)
-                    return [m.group(1)] if m else []
-            return []
-    return []
+                    return m.group(1) if m else None
+            return None
+    return None
+
+
+def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
+    """Goals listing the undertaking; else the first link on its '**Goal:**' line; else []."""
+    found = [g["name"] for g in goals if name in g["undertakings"]]
+    if found:
+        return found
+    link = _goal_line_link(name)
+    return [link] if link else []
+
+
+def _primary_goal(name: str) -> str | None:
+    """The goal an undertaking is filed under: its '**Goal:**' link, else the alphabetically
+    first goal listing it, else None."""
+    link = _goal_line_link(name)
+    if link:
+        return link
+    listed = sorted(g["name"] for g in _list_all_goals() if name in g["undertakings"])
+    return listed[0] if listed else None
 
 
 def _bad_name(name: str) -> bool:
@@ -1664,7 +1683,14 @@ def _triage_context(monday: date) -> str:
         sections.append("## Unfiled Notes\n" + "\n".join(numbered("N", unfiled)))
     lines = text.split("\n")
     found = weekly._bounds(lines, "## Worked On")
-    worked = [ln for ln in lines[found[0] + 1 : found[1]] if ln.strip()] if found else []
+    worked: list[str] = []
+    if found:
+        heading = ""
+        for ln in lines[found[0] + 1 : found[1]]:
+            if weekly._level(ln) == 3:
+                heading = ln[4:].strip()
+            elif ln.strip():
+                worked.append(f"[{heading}] {ln}" if heading else ln)
     if worked:
         sections.append("## Worked On\n" + "\n".join(numbered("W", worked)))
 

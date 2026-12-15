@@ -90,13 +90,16 @@ Set `GUIDE_CADENCE=weekly` if a note per day is more ceremony than you want. `We
 **Why:**
 
 ## Worked On
+### Goal One
 - [[Undertaking A]] — started
 - [[Undertaking B]] — scoped the redesign; wrote spec
+### No goal
+- [[Undertaking C]] — fixed a loose end
 
 ## Notes
 ```
 
-**How entries arrive.** You never log by hand. `create_undertaking` and `complete_undertaking` add entries automatically. The instruction file tells the LLM to call `log_work` from an undertaking's own chat (a session started inside `Undertakings/X/`) when a decision, change, or finished task happens, and from the main chat when you say you worked on something. There is one line per undertaking per week; repeat entries append to it.
+**How entries arrive.** You never log by hand. `create_undertaking` and `complete_undertaking` add entries automatically. The instruction file tells the LLM to call `log_work` from an undertaking's own chat (a session started inside `Undertakings/X/`) when a decision, change, or finished task happens, and from the main chat when you say you worked on something. There is one line per undertaking per week; repeat entries append to it. Entries are grouped under a `### <Goal>` subheading (the undertaking's `**Goal:**` link, else the first goal listing it), sorted by name, with `### No goal` last. Notes created before grouping keep their flat lines.
 
 **Kickoff.** At the first session of the week, `morning_evaluate` shows goals, undertakings, and open tasks, then asks for the week's focus. The answer is saved with `set_weekly_focus`. Running it again later is harmless.
 

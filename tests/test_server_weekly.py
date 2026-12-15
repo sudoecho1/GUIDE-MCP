@@ -649,3 +649,128 @@ def test_weekly_template_mentions_weekly_folder():
     t = server.claude_md_template("weekly")
     assert "- `Weekly/`" in t and "- `Daily/`" not in t
     assert "(`Weekly/`" in t
+
+
+# --- goal grouping ---
+
+def _mk_goal(nb, name, undertakings=()):
+    body = f"# {name}\n\n**Status:** Active\n\n## Undertakings\n" + "".join(
+        f"- [[{u}]]\n" for u in undertakings
+    )
+    (nb / "Goals" / f"{name}.md").write_text(body)
+
+
+def _mk_und(nb, name, goal_line, base="Undertakings"):
+    d = nb / base / name
+    d.mkdir(parents=True)
+    (d / f"{name}.md").write_text(f"# {name}\n\n{goal_line}\n**Status:** Active\n")
+
+
+def test_primary_goal_line_wins(notebook):
+    _mk_goal(notebook, "Alpha", ["X"])
+    _mk_goal(notebook, "Beta")
+    _mk_und(notebook, "X", "**Goal:** [[Beta]]")
+    assert server._primary_goal("X") == "Beta"
+
+
+def test_primary_goal_falls_back_to_first_listing(notebook):
+    _mk_goal(notebook, "Zeta", ["X"])
+    _mk_goal(notebook, "Alpha", ["X"])
+    _mk_und(notebook, "X", "**Goal:** —")
+    assert server._primary_goal("X") == "Alpha"
+
+
+def test_primary_goal_none_and_archived(notebook):
+    _mk_und(notebook, "Lone", "**Goal:** —")
+    assert server._primary_goal("Lone") is None
+    assert server._primary_goal("Ghost") is None
+    _mk_und(notebook, "Old", "**Goal:** [[Beta]]", base="Index/Undertakings")
+    assert server._primary_goal("Old") == "Beta"
+
+
+def test_create_undertaking_groups_by_goal(notebook):
+    _mk_goal(notebook, "Fitness")
+    server.create_undertaking("X", "d", goal="Fitness")
+    server.create_undertaking("Y", "d")
+    text = read_week(notebook)
+    assert "### Fitness\n- [[X]] — started" in text
+    assert "### No goal\n- [[Y]] — started" in text
+    assert text.index("### Fitness") < text.index("### No goal")
+    server.log_work("X", "more")
+    assert parse_worked_on(read_week(notebook))["X"] == "started; more"
+
+
+def test_triage_numbers_only_entries(notebook):
+    _mk_goal(notebook, "Fitness")
+    server.create_undertaking("X", "d", goal="Fitness")
+    server.create_undertaking("Y", "d")
+    out = server.triage_week()
+    w = out.split("## Worked On")[1].split("\n\n")[0]
+    assert "W1. [Fitness] - [[X]] — started" in w
+    assert "W2. [No goal] - [[Y]] — started" in w
+    assert "###" not in w and "W3." not in w
+
+
+def test_weekly_review_with_grouped_notes(notebook):
+    _mk_goal(notebook, "Fitness")
+    _mk_goal(notebook, "Idle")
+    server.create_undertaking("X", "d", goal="Fitness")
+    server.create_undertaking("Y", "d")
+    server.complete_undertaking("X")
+    server.weekly_review()
+    text = read_week(notebook)
+    review = text.split("## Review")[1]
+    cov = review.split("### Goal Coverage")[1].split("### Neglected Goals")[0]
+    assert "**Fitness**\n- [[X]] — started; completed ✅" in cov
+    assert "**No goal**\n- [[Y]] — started" in cov
+    assert "- Idle\n" in review.split("### Neglected Goals")[1].split("###")[0]
+    assert "- Fitness" not in review.split("### Neglected Goals")[1].split("###")[0]
+    assert parse_worked_on(text) == {"X": "started; completed ✅", "Y": "started"}
+    assert text.count("### Fitness") == 1
+
+
+def test_monthly_with_grouped_notes(notebook, monkeypatch):
+    import re
+
+    server.add_goal("Homelab", "d")
+    server.add_goal("Fitness", "d")
+    server.create_undertaking("U1", "d", goal="Homelab")
+    server.create_undertaking("U2", "d")
+    for d in (date(2026, 12, 1), date(2026, 12, 8)):
+        monkeypatch.setattr(server, "_today", lambda d=d: d)
+        server.log_work("U1", "w")
+    out = server.monthly_evaluation(2026, 12)
+    assert re.search(r"\| Homelab \| 2 \|", out)
+    assert re.search(r"\| Fitness \| 0 \| 0% \|.*Neglected", out)
+
+
+def test_literal_goal_name_merges(notebook):
+    name = "C++ & Rust (Advanced)"
+    _mk_goal(notebook, name)
+    server.create_undertaking("A", "d", goal=name)
+    server.create_undertaking("B", "d", goal=name)
+    text = read_week(notebook)
+    assert text.count(f"### {name}") == 1
+    assert f"### {name}\n- [[A]] — started\n- [[B]] — started" in text
+
+
+def test_triage_numbering_legacy_flat(notebook):
+    server.log_work("Old", "did it")
+    p = notebook / server._find_week_note(date(2026, 12, 7))
+    p.write_text(p.read_text().replace("### No goal\n", ""))
+    out = server.triage_week()
+    assert "W1. - [[Old]] — did it" in out
+
+
+def test_goal_named_like_next_intentions(notebook):
+    _mk_goal(notebook, "Next Week's Intentions")
+    server.create_undertaking("A", "d", goal="Next Week's Intentions")
+    server.weekly_review()
+    server.set_weekly_focus("Next F", "Next W", next_week=True)
+    text = read_week(notebook)
+    wo = text.split("## Review")[0]
+    assert "**Focus:**" not in wo.split("## Worked On")[1]
+    from guide_mcp.weekly import read_intentions
+
+    assert read_intentions(text, "### Next Week's Intentions") == ("Next F", "Next W")
+    assert parse_worked_on(text) == {"A": "started"}
