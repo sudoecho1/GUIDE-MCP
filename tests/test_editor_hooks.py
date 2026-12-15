@@ -16,7 +16,7 @@ def test_settings_shape_and_roundtrip():
     assert hook["type"] == "prompt" and hook["timeout"] == 30
     assert _prompt(s).startswith(eh.HOOK_MARKER + "\n")
     assert "$ARGUMENTS" in _prompt(s)
-    assert "(GUIDE notebook MCP server)" in _prompt(s)
+    assert "guide-notes" not in _prompt(s)  # server-name agnostic
     assert "guide-notes" not in _prompt(s)
 
 
@@ -287,6 +287,8 @@ def test_tool_and_create_show_reasons(notebook, monkeypatch):
 
 def test_prompt_logs_only_completed_outcomes():
     p = _prompt(eh.claude_hook_settings())
-    assert "COMPLETED outcome" in p and "When in doubt, do not log" in p
-    for skip in ("progress or status updates", "awaiting approval", "explanations"):
+    assert "COMPLETED outcome" in p and "When in doubt" in p
+    for skip in ("Progress updates", "drafts", "explanations"):
         assert skip in p
+    assert "log_work('<undertaking>'" in p  # one-line reason the user sees
+    assert len(p.splitlines()) <= 6  # keep the visible hook feedback short
