@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from fastmcp import FastMCP
 
-from guide_mcp import weekly
+from guide_mcp import editor_hooks, weekly
 
 # Configuration
 NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documents" / "MyNotebook")))
@@ -19,6 +19,15 @@ NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documen
 CADENCE = os.getenv("GUIDE_CADENCE", "daily").strip().lower()
 if CADENCE not in ("daily", "weekly"):
     CADENCE = "daily"
+
+EDITOR_HOOKS = {
+    e.strip().lower() for e in os.getenv("GUIDE_EDITOR_HOOKS", "").split(",") if e.strip()
+}
+
+
+def _hooks_enabled() -> bool:
+    """Claude Code logging hook is on: weekly mode and GUIDE_EDITOR_HOOKS includes claude."""
+    return CADENCE == "weekly" and "claude" in EDITOR_HOOKS
 
 
 def _today():
@@ -581,6 +590,7 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
         guide_mcp_bin = str(venv_bin / "guide-mcp")
 
     mcp_config_path = NOTEBOOK_PATH / config["mcp_path"]
+    mcp_written = not mcp_config_path.exists()
     if mcp_config_path.exists():
         existing.append(config["mcp_path"])
     else:
@@ -592,6 +602,11 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
                     "env": {
                         "GUIDE_NOTEBOOK_PATH": str(NOTEBOOK_PATH),
                         "GUIDE_CADENCE": cadence,
+                        **(
+                            {"GUIDE_EDITOR_HOOKS": "claude"}
+                            if editor == "claude" and cadence == "weekly"
+                            else {}
+                        ),
                     }
                 }
             }
@@ -611,6 +626,19 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
             "MCP config's env block, update the instruction file's workflow section, and "
             "restart the MCP server."
         )
+    if editor == "claude" and cadence == "weekly":
+        if mcp_written:
+            msg += (
+                "\n\nClaude Code logging hook enabled (GUIDE_EDITOR_HOOKS=claude). It is "
+                "installed into each undertaking folder by create_undertaking; run "
+                "install_editor_hooks to add it to existing undertakings."
+            )
+        else:
+            msg += (
+                "\n\nTo enable the Claude Code logging hook, add GUIDE_EDITOR_HOOKS=claude to "
+                f"the env block of the existing {config['mcp_path']} manually and restart the "
+                "server, then run install_editor_hooks."
+            )
     return msg
 
 
@@ -974,6 +1002,8 @@ def create_undertaking(
         tags: Comma-separated tags (optional)
         related: Comma-separated names of related (e.g. archived) undertakings to link (optional)
     """
+    if _bad_name(name):
+        return f"Invalid undertaking name '{name}'. Nothing written."
     readme_path = f"{GUIDE_FOLDERS['undertakings']}/{name}/{name}.md"
     goal_line = f"**Goal:** [[{goal}]]" if goal else "**Goal:** \u2014"
     related_names = [_flatten(r) for r in (related or "").split(",") if r.strip()]
@@ -1009,6 +1039,54 @@ def create_undertaking(
     msg = f"Created undertaking: {readme_path}"
     if CADENCE == "weekly":
         msg += f" Logged to {_log_week_entry(name, 'started')}."
+    if _hooks_enabled():
+        status, reason = _install_hook_safely(NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / name)
+        if status == "skipped":
+            msg += f" Claude Code logging hook skipped ({reason})."
+        else:
+            msg += " Claude Code logging hook installed."
+    return msg
+
+
+def _install_hook_safely(folder: Path) -> tuple[str, str]:
+    """Install the hook for one undertaking folder; never raises. Returns (status, reason)."""
+    try:
+        root = (NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]).resolve()
+        if not folder.is_symlink() and folder.resolve().parent != root:
+            return "skipped", "outside Undertakings/"
+        reason = editor_hooks.skip_reason(folder)
+        status = editor_hooks.install_claude_hook(folder)
+    except (OSError, RuntimeError) as e:
+        return "skipped", f"error: {e}"
+    return status, (reason if status == "skipped" else "")
+
+
+@_tool("weekly")
+def install_editor_hooks() -> str:
+    """Install or update the Claude Code logging hook in every undertaking folder.
+
+    Requires GUIDE_EDITOR_HOOKS=claude. Never overwrites a settings.json that GUIDE did not write.
+    """
+    if not _hooks_enabled():
+        return (
+            "Editor hooks are not enabled. Set GUIDE_EDITOR_HOOKS=claude in the MCP server's env "
+            "block and restart the server, then run this again."
+        )
+    root = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]
+    results: dict[str, list[str]] = {"installed": [], "updated": [], "unchanged": [], "skipped": []}
+    reasons: dict[str, str] = {}
+    for d in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+        status, reason = _install_hook_safely(d)
+        results[status].append(d.name)
+        if reason:
+            reasons[d.name] = reason
+    lines = [f"{k}: {len(v)}" for k, v in results.items()]
+    msg = "Claude Code logging hook: " + ", ".join(lines) + "."
+    if results["skipped"]:
+        msg += "\nSkipped (left alone):\n" + "\n".join(
+            f"  - {n}: {reasons.get(n, 'left alone')}" for n in results["skipped"]
+        )
+    msg += "\nChats already open must be restarted to load the hook."
     return msg
 
 
@@ -1400,8 +1478,13 @@ def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
     return []
 
 
+def _bad_name(name: str) -> bool:
+    """True for an empty name or one that could escape its folder."""
+    return name.strip() in ("", ".", "..") or "/" in name or "\\" in name
+
+
 def _undertaking_file(name: str) -> str | None:
-    if not name or "/" in name or "\\" in name or ".." in name:
+    if _bad_name(name):
         return None
     for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
         rel = f"{base}/{name}/{name}.md"
@@ -1526,7 +1609,7 @@ def file_note(note: str, undertaking: str, week_start: str | None = None) -> str
     full, filed = notes[hits[0]]
     if filed:
         return f"Note '{firsts[hits[0]]}' is already filed. Nothing written."
-    if not undertaking or "/" in undertaking or "\\" in undertaking or ".." in undertaking:
+    if _bad_name(undertaking):
         return f"Invalid undertaking name '{undertaking}'. Nothing written."
     target = _undertaking_file(undertaking)
     if not target:
