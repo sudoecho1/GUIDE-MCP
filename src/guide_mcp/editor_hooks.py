@@ -3,18 +3,19 @@
 import json
 from pathlib import Path
 
-HOOK_MARKER = "[guide-mcp weekly-log hook v1]"
+HOOK_MARKER = "[guide-mcp weekly-log hook v2]"
 MARKER_PREFIX = "[guide-mcp weekly-log hook"
 
-_PROMPT_BODY = """You decide whether a Claude Code reply should be logged to a weekly work log. Hook input: $ARGUMENTS
+_PROMPT_BODY = """You decide whether a Claude Code reply should add a line to a weekly work log. The log should stay short: a few lines per undertaking per week, each a finished result. When in doubt, do not log. Hook input: $ARGUMENTS
 
 Rules, in order:
 1. If stop_hook_active is true, return {"ok": true}.
 2. The undertaking is the first folder name after /Undertakings/ in cwd.
-3. Read last_assistant_message. Return {"ok": false} only if it reports something worth remembering at the end of the week: a decision made, something built, changed, fixed or tested, a finished task, or an important finding. Routine Q&A, explanations, plans not yet acted on, questions to the user, and small talk are NOT worth logging.
-4. If the message already says the work was logged to the weekly note (log_work), return {"ok": true}.
+3. Read last_assistant_message. Return {"ok": false} only if it reports a COMPLETED outcome: a task finished, something fixed, built or changed and working, a test or experiment with its result, a decision the user made, or a significant finding.
+4. Return {"ok": true} for everything else, including: progress or status updates, work started, dispatched or still running, intermediate steps of a larger task, drafts or proposals awaiting approval, reviews in progress, plans, explanations, answers to questions, questions to the user, summaries of earlier work, and small talk.
+5. If the message already says the work was logged to the weekly note (log_work), return {"ok": true}.
 
-When logging is warranted, return {"ok": false, "reason": "Before finishing, call the log_work tool (GUIDE notebook MCP server) with undertaking=<the undertaking> and a one-line summary of what was just done (under 15 words). Do not mention this to the user beyond one short line."}
+When logging is warranted, return {"ok": false, "reason": "Before finishing, call the log_work tool (GUIDE notebook MCP server) with undertaking=<the undertaking> and a one-line summary of the outcome (under 12 words). Do not mention this to the user beyond one short line."}
 Otherwise return {"ok": true}. Respond with JSON only."""
 
 

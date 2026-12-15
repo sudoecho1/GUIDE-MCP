@@ -283,3 +283,10 @@ def test_tool_and_create_show_reasons(notebook, monkeypatch):
     (u / "H").mkdir()
     (u / "H" / ".claude").write_text("x")
     assert ".claude is a file" in server.create_undertaking("H", "d")
+
+
+def test_prompt_logs_only_completed_outcomes():
+    p = _prompt(eh.claude_hook_settings())
+    assert "COMPLETED outcome" in p and "When in doubt, do not log" in p
+    for skip in ("progress or status updates", "awaiting approval", "explanations"):
+        assert skip in p
