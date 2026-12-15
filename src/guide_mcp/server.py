@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from fastmcp import FastMCP
 
-from guide_mcp import weekly
+from guide_mcp import editor_hooks, weekly
 
 # Configuration
 NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documents" / "MyNotebook")))
@@ -19,6 +19,15 @@ NOTEBOOK_PATH = Path(os.getenv("GUIDE_NOTEBOOK_PATH", str(Path.home() / "Documen
 CADENCE = os.getenv("GUIDE_CADENCE", "daily").strip().lower()
 if CADENCE not in ("daily", "weekly"):
     CADENCE = "daily"
+
+EDITOR_HOOKS = {
+    e.strip().lower() for e in os.getenv("GUIDE_EDITOR_HOOKS", "").split(",") if e.strip()
+}
+
+
+def _hooks_enabled() -> bool:
+    """Claude Code logging hook is on: weekly mode and GUIDE_EDITOR_HOOKS includes claude."""
+    return CADENCE == "weekly" and "claude" in EDITOR_HOOKS
 
 
 def _today():
@@ -592,6 +601,11 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
                     "env": {
                         "GUIDE_NOTEBOOK_PATH": str(NOTEBOOK_PATH),
                         "GUIDE_CADENCE": cadence,
+                        **(
+                            {"GUIDE_EDITOR_HOOKS": "claude"}
+                            if editor == "claude" and cadence == "weekly"
+                            else {}
+                        ),
                     }
                 }
             }
@@ -610,6 +624,12 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
             f"'{cadence}' was not applied to them. To switch cadence, set GUIDE_CADENCE in the "
             "MCP config's env block, update the instruction file's workflow section, and "
             "restart the MCP server."
+        )
+    if editor == "claude" and cadence == "weekly":
+        msg += (
+            "\n\nClaude Code logging hook enabled (GUIDE_EDITOR_HOOKS=claude). It is installed "
+            "into each undertaking folder by create_undertaking; run install_editor_hooks to "
+            "add it to existing undertakings."
         )
     return msg
 
@@ -1009,6 +1029,39 @@ def create_undertaking(
     msg = f"Created undertaking: {readme_path}"
     if CADENCE == "weekly":
         msg += f" Logged to {_log_week_entry(name, 'started')}."
+    if _hooks_enabled():
+        status = editor_hooks.install_claude_hook(
+            NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / name
+        )
+        if status == "skipped":
+            msg += " Claude Code logging hook skipped (existing .claude/settings.json left alone)."
+        else:
+            msg += " Claude Code logging hook installed."
+    return msg
+
+
+@_tool("weekly")
+def install_editor_hooks() -> str:
+    """Install or update the Claude Code logging hook in every undertaking folder.
+
+    Requires GUIDE_EDITOR_HOOKS=claude. Never overwrites a settings.json that GUIDE did not write.
+    """
+    if not _hooks_enabled():
+        return (
+            "Editor hooks are not enabled. Set GUIDE_EDITOR_HOOKS=claude in the MCP server's env "
+            "block and restart the server, then run this again."
+        )
+    root = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]
+    results: dict[str, list[str]] = {"installed": [], "updated": [], "unchanged": [], "skipped": []}
+    for d in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+        results[editor_hooks.install_claude_hook(d)].append(d.name)
+    lines = [f"{k}: {len(v)}" for k, v in results.items()]
+    msg = "Claude Code logging hook: " + ", ".join(lines) + "."
+    if results["skipped"]:
+        msg += "\nSkipped, existing settings.json not written by GUIDE (left alone):\n" + "\n".join(
+            f"  - {n}" for n in results["skipped"]
+        )
+    msg += "\nChats already open must be restarted to load the hook."
     return msg
 
 

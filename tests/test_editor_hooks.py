@@ -1,0 +1,125 @@
+import json
+
+import guide_mcp.server as server
+from guide_mcp import editor_hooks as eh
+from tests.helpers import registered_tools
+
+
+def _prompt(settings):
+    return settings["hooks"]["Stop"][0]["hooks"][0]["prompt"]
+
+
+def test_settings_shape_and_roundtrip():
+    s = eh.claude_hook_settings()
+    assert json.loads(json.dumps(s)) == s
+    hook = s["hooks"]["Stop"][0]["hooks"][0]
+    assert hook["type"] == "prompt" and hook["timeout"] == 30
+    assert _prompt(s).startswith(eh.HOOK_MARKER + "\n")
+    assert "$ARGUMENTS" in _prompt(s)
+    assert "(GUIDE notebook MCP server)" in _prompt(s)
+    assert "guide-notes" not in _prompt(s)
+
+
+def test_install_lifecycle(tmp_path):
+    d = tmp_path / "U"
+    d.mkdir()
+    f = d / ".claude" / "settings.json"
+    assert eh.install_claude_hook(d) == "installed"
+    assert f.read_text().endswith("}\n")
+    assert json.loads(f.read_text()) == eh.claude_hook_settings()
+    assert eh.is_ours(f)
+    assert eh.install_claude_hook(d) == "unchanged"
+
+    old = eh.claude_hook_settings()
+    old["hooks"]["Stop"][0]["hooks"][0]["prompt"] = "[guide-mcp weekly-log hook v0]\nold"
+    f.write_text(json.dumps(old))
+    assert eh.is_ours(f)
+    assert eh.install_claude_hook(d) == "updated"
+    assert json.loads(f.read_text()) == eh.claude_hook_settings()
+
+
+def test_install_skips_foreign(tmp_path):
+    d = tmp_path / "U"
+    (d / ".claude").mkdir(parents=True)
+    f = d / ".claude" / "settings.json"
+    f.write_bytes(b'{"permissions": {}}')
+    assert not eh.is_ours(f)
+    assert eh.install_claude_hook(d) == "skipped"
+    assert f.read_bytes() == b'{"permissions": {}}'
+    f.write_bytes(b"not json")
+    assert eh.install_claude_hook(d) == "skipped"
+    assert f.read_bytes() == b"not json"
+
+
+def test_install_skips_symlink(tmp_path):
+    d = tmp_path / "U"
+    (d / ".claude").mkdir(parents=True)
+    target = tmp_path / "shared.json"
+    target.write_text(json.dumps(eh.claude_hook_settings()))
+    before = target.read_bytes()
+    (d / ".claude" / "settings.json").symlink_to(target)
+    assert not eh.is_ours(d / ".claude" / "settings.json")
+    assert eh.install_claude_hook(d) == "skipped"
+    assert (d / ".claude" / "settings.json").is_symlink()
+    assert target.read_bytes() == before
+
+
+def test_tool_disabled_message(notebook, monkeypatch):
+    monkeypatch.setattr(server, "EDITOR_HOOKS", set())
+    msg = server.install_editor_hooks()
+    assert "GUIDE_EDITOR_HOOKS=claude" in msg
+    assert not list(notebook.rglob(".claude"))
+
+
+def test_tool_enabled_counts(notebook, monkeypatch):
+    monkeypatch.setattr(server, "EDITOR_HOOKS", {"claude"})
+    for n in ("A", "B", "C"):
+        (notebook / "Undertakings" / n).mkdir()
+    (notebook / "Undertakings" / "C" / ".claude").mkdir()
+    (notebook / "Undertakings" / "C" / ".claude" / "settings.json").write_text("{}")
+    server.install_editor_hooks()  # first pass
+    (notebook / "Undertakings" / "D").mkdir()
+    msg = server.install_editor_hooks()
+    assert "installed: 1" in msg and "unchanged: 2" in msg and "skipped: 1" in msg
+    assert "C" in msg.split("skipped")[1]
+    assert "left alone" in msg and "restart" in msg.lower()
+
+
+def test_create_undertaking_installs_when_enabled(notebook, monkeypatch):
+    monkeypatch.setattr(server, "EDITOR_HOOKS", {"claude"})
+    msg = server.create_undertaking("X", "d")
+    assert "Claude Code logging hook installed." in msg
+    f = notebook / "Undertakings" / "X" / ".claude" / "settings.json"
+    assert eh.is_ours(f)
+
+
+def test_create_undertaking_disabled_or_daily(notebook, monkeypatch):
+    monkeypatch.setattr(server, "EDITOR_HOOKS", set())
+    server.create_undertaking("X", "d")
+    assert not (notebook / "Undertakings" / "X" / ".claude").exists()
+    monkeypatch.setattr(server, "EDITOR_HOOKS", {"claude"})
+    monkeypatch.setattr(server, "CADENCE", "daily")
+    server.create_undertaking("Y", "d")
+    assert not (notebook / "Undertakings" / "Y" / ".claude").exists()
+
+
+def _env(notebook, path=".mcp.json", key="mcpServers"):
+    return json.loads((notebook / path).read_text())[key]["guide-notes"]["env"]
+
+
+def test_initialize_writes_hooks_env(notebook):
+    msg = server.initialize_notebook("claude", cadence="weekly")
+    assert _env(notebook)["GUIDE_EDITOR_HOOKS"] == "claude"
+    assert "install_editor_hooks" in msg
+
+
+def test_initialize_no_hooks_env_otherwise(notebook):
+    server.initialize_notebook("claude", cadence="daily")
+    assert "GUIDE_EDITOR_HOOKS" not in _env(notebook)
+    server.initialize_notebook("cursor", cadence="weekly")
+    assert "GUIDE_EDITOR_HOOKS" not in _env(notebook, ".cursor/mcp.json")
+
+
+def test_install_editor_hooks_weekly_only():
+    assert "install_editor_hooks" in registered_tools("weekly")
+    assert "install_editor_hooks" not in registered_tools("daily")

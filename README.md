@@ -74,6 +74,7 @@ This creates:
 |----------|-------------|
 | `GUIDE_NOTEBOOK_PATH` | Path to the notebook directory |
 | `GUIDE_CADENCE` | `daily` (default) or `weekly`. Unset or invalid values fall back to `daily`. |
+| `GUIDE_EDITOR_HOOKS` | Optional, weekly mode only. Comma list of editors to install a logging hook for; only `claude` is supported. Unset means off. See [Claude Code logging hook](#claude-code-logging-hook-optional). |
 
 Set both in the `env` block of the MCP server config. `initialize_notebook` writes them for you.
 
@@ -108,6 +109,18 @@ Set `GUIDE_CADENCE=weekly` if a note per day is more ceremony than you want. `We
 **Late reviews.** If the week has already ended (say, reviewing on Monday), pass last week's Monday as `week_start` to `weekly_review`, `triage_week` and `file_note`, and set the new week's focus with plain `set_weekly_focus`.
 
 **Monthly.** `monthly_evaluation` scores each goal by weeks active (weeks where one of its undertakings was worked on) instead of focus days.
+
+### Claude Code logging hook (optional)
+
+In weekly mode, chats inside an undertaking folder often forget to call `log_work`. This optional hook fixes that: when Claude Code finishes a reply, a small model judges whether the reply reports real work (a decision, a change, a finished task, a finding). If it does and nothing was logged, Claude is asked to call `log_work` with a one-line summary. Routine Q&A is ignored.
+
+**What is written.** For each undertaking, one file: `Undertakings/<name>/.claude/settings.json`. It holds a single prompt-type `Stop` hook (`"type": "prompt"`, 30 second timeout). It runs no shell commands. The file is a copy, not a symlink, and its prompt begins with the marker line `[guide-mcp weekly-log hook v1]`, which is how the server recognizes its own files. Claude Code loads project settings only from the folder a chat starts in, which is why the file goes in each undertaking folder.
+
+**Enable it.** Set `GUIDE_EDITOR_HOOKS=claude` in the MCP server's `env` block and restart (`initialize_notebook("claude", cadence="weekly")` writes it for new notebooks). New undertakings then get the hook from `create_undertaking`. For existing undertakings, run `install_editor_hooks`. It installs missing hooks, updates out-of-date ones the server wrote, leaves current ones alone, and never overwrites a `settings.json` it did not write (including symlinks). It lists any folders it skipped. Chats that are already open must be restarted to load the hook.
+
+**Cost.** One small-model call per reply in undertaking chats.
+
+**Other editors.** GitHub Copilot also reads `.claude/settings.json`, but it does not support prompt hooks and ignores the file. Cursor, Copilot and Windsurf hooks run commands, not models, so there they rely on the instruction file's `log_work` rule and the Friday triage. OpenCode support is planned.
 
 ### Switching an existing notebook
 
@@ -163,6 +176,7 @@ Notes use `[[wikilinks]]` to connect goals and undertakings. For clickable links
 | `add_note` | Add a loose note to this week's Notes |
 | `file_note` | File a note from a week's Notes into an undertaking (`week_start` for past weeks) |
 | `triage_week` | Gather a week's notes, Worked On lines and unknown links for triage (`week_start` for past weeks) |
+| `install_editor_hooks` | Install or update the Claude Code logging hook in every undertaking folder (needs `GUIDE_EDITOR_HOOKS=claude`) |
 
 Weekly mode also registers an MCP prompt, `triage_week` (same context as the tool; `/mcp__guide-notes__triage_week` in Claude Code).
 
@@ -172,7 +186,7 @@ All other tools are available in both modes. `morning_evaluate`, `weekly_review`
 | Mode | Extra tools |
 |------|-------------|
 | `daily` | `create_daily_note`, `archive_daily_notes`, `create_review` |
-| `weekly` | `log_work`, `set_weekly_focus`, `add_note`, `file_note`, `triage_week` (+ prompt `triage_week`) |
+| `weekly` | `log_work`, `set_weekly_focus`, `add_note`, `file_note`, `triage_week`, `install_editor_hooks` (+ prompt `triage_week`) |
 
 ### Search & Index
 | Tool | Description |
