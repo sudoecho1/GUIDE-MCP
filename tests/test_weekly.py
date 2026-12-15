@@ -164,3 +164,78 @@ def test_parse_notes_skips_tag_lines():
     assert parse_notes(text) == [("- real note", False), ("para", False)]
     marked = mark_note_filed(text, "para", "U")
     assert "para → [[U]]" in marked and "Tags: #a #b\n" in marked
+
+
+# --- grouping Worked On entries by goal ---
+
+from guide_mcp.weekly import _bounds  # noqa: E402
+
+
+def _section(text):
+    lines = text.split("\n")
+    s, e = _bounds(lines, "## Worked On")
+    return lines[s + 1 : e]
+
+
+def test_goal_entry_creates_subsection():
+    t = add_work_entry(new_weekly_note(date(2026, 12, 7)), "Run", "started", goal="Fitness")
+    assert _section(t) == ["### Fitness", "- [[Run]] — started", ""]
+    t = add_work_entry(t, "Lift", "started", goal="Fitness")
+    assert _section(t) == ["### Fitness", "- [[Run]] — started", "- [[Lift]] — started", ""]
+
+
+def test_goals_sorted_and_no_goal_last():
+    t = new_weekly_note(date(2026, 12, 7))
+    t = add_work_entry(t, "Loose", "x")
+    t = add_work_entry(t, "Z", "x", goal="Zeta")
+    t = add_work_entry(t, "A", "x", goal="alpha")
+    t = add_work_entry(t, "M", "x", goal="Mid")
+    heads = [ln for ln in _section(t) if ln.startswith("### ")]
+    assert heads == ["### alpha", "### Mid", "### Zeta", "### No goal"]
+    assert "\n\n\n" not in t
+    assert t.count("## Notes") == 1 and "\n\n## Notes" in t
+
+
+def test_existing_entry_appended_in_place_ignoring_goal():
+    t = add_work_entry(new_weekly_note(date(2026, 12, 7)), "Run", "started", goal="Fitness")
+    t = add_work_entry(t, "Run", "ran 5K", goal="Other")
+    assert "### Other" not in t
+    assert "- [[Run]] — started; ran 5K" in t
+
+
+def test_legacy_flat_lines_untouched_and_subsections_after():
+    t = new_weekly_note(date(2026, 12, 7)).replace(
+        "## Worked On\n", "## Worked On\n- [[Old]] — legacy\n"
+    )
+    t = add_work_entry(t, "New", "x", goal="G")
+    assert _section(t) == ["- [[Old]] — legacy", "### G", "- [[New]] — x", ""]
+    t = add_work_entry(t, "Old", "more", goal="G")
+    assert "- [[Old]] — legacy; more" in t
+
+
+def test_parse_worked_on_across_subsections():
+    t = new_weekly_note(date(2026, 12, 7)).replace(
+        "## Worked On\n", "## Worked On\n- [[Old]] — legacy\n"
+    )
+    t = add_work_entry(t, "A", "a", goal="G")
+    t = add_work_entry(t, "B", "b")
+    assert parse_worked_on(t) == {"Old": "legacy", "A": "a", "B": "b"}
+
+
+def test_bounds_worked_on_spans_subsections():
+    t = add_work_entry(new_weekly_note(date(2026, 12, 7)), "A", "a", goal="G")
+    lines = t.split("\n")
+    s, e = _bounds(lines, "## Worked On")
+    assert lines[e] == "## Notes"
+    assert "### G" in lines[s:e]
+
+
+def test_add_note_and_review_with_grouped_worked_on():
+    t = add_work_entry(new_weekly_note(date(2026, 12, 7)), "A", "a", goal="G")
+    t = replace_review(t, "## Review\n\nbody\n")
+    from guide_mcp.weekly import add_note
+
+    t = add_note(t, "- loose")
+    assert parse_notes(t) == [("- loose", False)]
+    assert parse_worked_on(t) == {"A": "a"}
+    assert t.index("- loose") < t.index("## Review")

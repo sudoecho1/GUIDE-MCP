@@ -69,7 +69,19 @@ def ensure_section(text: str, heading: str) -> str:
     return f"{base}\n\n{heading}\n" if base else f"{heading}\n"
 
 
-def add_work_entry(text: str, undertaking: str, note: str) -> str:
+NO_GOAL = "No goal"
+
+
+def _goal_sort_key(name: str) -> tuple[int, str]:
+    return (1, "") if name == NO_GOAL else (0, name.lower())
+
+
+def add_work_entry(text: str, undertaking: str, note: str, goal: str | None = None) -> str:
+    """Log work under '## Worked On'.
+
+    An existing '- [[undertaking]] — ...' line (flat or under any '### Goal') gets '; note'
+    appended and `goal` is ignored. Otherwise the line goes last under '### {goal}' ('### No
+    goal' when goal is None); subsections are sorted by name, 'No goal' last."""
     text = ensure_section(text, "## Worked On")
     lines = text.split("\n")
     start, end = _bounds(lines, "## Worked On")
@@ -78,11 +90,30 @@ def add_work_entry(text: str, undertaking: str, note: str) -> str:
         if lines[i].startswith(prefix):
             lines[i] = f"{lines[i]}; {note}"
             return "\n".join(lines)
-    last = start
-    for i in range(start + 1, end):
-        if lines[i].strip():
-            last = i
-    lines.insert(last + 1, prefix + note)
+    body = lines[start + 1 : end]
+    trailing = 0
+    while body and not body[-1].strip():
+        body.pop()
+        trailing += 1
+    heading = f"### {goal or NO_GOAL}"
+    subs = [i for i, ln in enumerate(body) if _level(ln) == 3]
+    entry = prefix + note
+    existing = next((i for i in subs if body[i].rstrip() == heading), None)
+    if existing is not None:
+        nxt = next((i for i in subs if i > existing), len(body))
+        last = existing
+        for i in range(existing + 1, nxt):
+            if body[i].strip():
+                last = i
+        body.insert(last + 1, entry)
+    else:
+        key = _goal_sort_key(goal or NO_GOAL)
+        at = next(
+            (i for i in subs if _goal_sort_key(body[i][4:].strip()) > key),
+            len(body),
+        )
+        body[at:at] = [heading, entry]
+    lines[start + 1 : end] = body + [""] * trailing
     return "\n".join(lines)
 
 

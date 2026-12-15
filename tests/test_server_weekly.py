@@ -649,3 +649,70 @@ def test_weekly_template_mentions_weekly_folder():
     t = server.claude_md_template("weekly")
     assert "- `Weekly/`" in t and "- `Daily/`" not in t
     assert "(`Weekly/`" in t
+
+
+# --- goal grouping ---
+
+def _mk_goal(nb, name, undertakings=()):
+    body = f"# {name}\n\n**Status:** Active\n\n## Undertakings\n" + "".join(
+        f"- [[{u}]]\n" for u in undertakings
+    )
+    (nb / "Goals" / f"{name}.md").write_text(body)
+
+
+def _mk_und(nb, name, goal_line, base="Undertakings"):
+    d = nb / base / name
+    d.mkdir(parents=True)
+    (d / f"{name}.md").write_text(f"# {name}\n\n{goal_line}\n**Status:** Active\n")
+
+
+def test_primary_goal_line_wins(notebook):
+    _mk_goal(notebook, "Alpha", ["X"])
+    _mk_goal(notebook, "Beta")
+    _mk_und(notebook, "X", "**Goal:** [[Beta]]")
+    assert server._primary_goal("X") == "Beta"
+
+
+def test_primary_goal_falls_back_to_first_listing(notebook):
+    _mk_goal(notebook, "Zeta", ["X"])
+    _mk_goal(notebook, "Alpha", ["X"])
+    _mk_und(notebook, "X", "**Goal:** —")
+    assert server._primary_goal("X") == "Alpha"
+
+
+def test_primary_goal_none_and_archived(notebook):
+    _mk_und(notebook, "Lone", "**Goal:** —")
+    assert server._primary_goal("Lone") is None
+    assert server._primary_goal("Ghost") is None
+    _mk_und(notebook, "Old", "**Goal:** [[Beta]]", base="Index/Undertakings")
+    assert server._primary_goal("Old") == "Beta"
+
+
+def test_create_undertaking_groups_by_goal(notebook):
+    _mk_goal(notebook, "Fitness")
+    server.create_undertaking("X", "d", goal="Fitness")
+    server.create_undertaking("Y", "d")
+    text = read_week(notebook)
+    assert "### Fitness\n- [[X]] — started" in text
+    assert "### No goal\n- [[Y]] — started" in text
+    assert text.index("### Fitness") < text.index("### No goal")
+    server.log_work("X", "more")
+    assert parse_worked_on(read_week(notebook))["X"] == "started; more"
+
+
+def test_triage_numbers_only_entries(notebook):
+    _mk_goal(notebook, "Fitness")
+    server.create_undertaking("X", "d", goal="Fitness")
+    server.create_undertaking("Y", "d")
+    out = server.triage_week()
+    w = out.split("## Worked On")[1].split("\n\n")[0]
+    assert "W1. [Fitness] - [[X]] — started" in w
+    assert "W2. [No goal] - [[Y]] — started" in w
+    assert "###" not in w and "W3." not in w
+
+
+def test_weekly_review_unchanged_for_grouped_notes(notebook):
+    _mk_goal(notebook, "Fitness")
+    server.create_undertaking("X", "d", goal="Fitness")
+    out = server.weekly_review()
+    assert "Fitness" in out and "###" not in out.split("## Review")[0].split("## Worked On")[0]
