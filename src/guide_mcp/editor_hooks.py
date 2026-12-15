@@ -89,3 +89,19 @@ def install_claude_hook(undertaking_dir: Path) -> str:
     claude_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return "installed"
+
+
+def skip_reason(undertaking_dir: Path) -> str:
+    """Why install_claude_hook would skip this folder, or "" if it would not."""
+    root = Path(undertaking_dir)
+    claude_dir = root / ".claude"
+    if root.is_symlink():
+        return "folder is a symlink"
+    if claude_dir.is_symlink():
+        return ".claude is a symlink"
+    if claude_dir.exists() and not claude_dir.is_dir():
+        return ".claude is a file"
+    path = claude_dir / "settings.json"
+    if (path.is_symlink() or path.exists()) and not is_ours(path):
+        return "settings.json not written by GUIDE"
+    return ""

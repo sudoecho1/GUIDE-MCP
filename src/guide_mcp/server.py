@@ -1042,7 +1042,7 @@ def create_undertaking(
     if _hooks_enabled():
         status, reason = _install_hook_safely(NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / name)
         if status == "skipped":
-            msg += " Claude Code logging hook skipped (existing .claude left alone)."
+            msg += f" Claude Code logging hook skipped ({reason})."
         else:
             msg += " Claude Code logging hook installed."
     return msg
@@ -1050,15 +1050,15 @@ def create_undertaking(
 
 def _install_hook_safely(folder: Path) -> tuple[str, str]:
     """Install the hook for one undertaking folder; never raises. Returns (status, reason)."""
-    root = (NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]).resolve()
     try:
-        if folder.is_symlink() or folder.resolve().parent != root:
-            return "skipped", "folder is a symlink or outside Undertakings/"
+        root = (NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]).resolve()
+        if not folder.is_symlink() and folder.resolve().parent != root:
+            return "skipped", "outside Undertakings/"
+        reason = editor_hooks.skip_reason(folder)
         status = editor_hooks.install_claude_hook(folder)
-    except OSError as e:
-        return "skipped", f"{e.__class__.__name__}: {e}"
-    reason = "existing settings.json not written by GUIDE (left alone)" if status == "skipped" else ""
-    return status, reason
+    except (OSError, RuntimeError) as e:
+        return "skipped", f"error: {e}"
+    return status, (reason if status == "skipped" else "")
 
 
 @_tool("weekly")
@@ -1083,7 +1083,7 @@ def install_editor_hooks() -> str:
     lines = [f"{k}: {len(v)}" for k, v in results.items()]
     msg = "Claude Code logging hook: " + ", ".join(lines) + "."
     if results["skipped"]:
-        msg += "\nSkipped:\n" + "\n".join(
+        msg += "\nSkipped (left alone):\n" + "\n".join(
             f"  - {n}: {reasons.get(n, 'left alone')}" for n in results["skipped"]
         )
     msg += "\nChats already open must be restarted to load the hook."
@@ -1480,7 +1480,7 @@ def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
 
 def _bad_name(name: str) -> bool:
     """True for an empty name or one that could escape its folder."""
-    return not name or "/" in name or "\\" in name or ".." in name
+    return name.strip() in ("", ".", "..") or "/" in name or "\\" in name
 
 
 def _undertaking_file(name: str) -> str | None:

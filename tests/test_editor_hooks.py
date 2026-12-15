@@ -238,3 +238,48 @@ def test_create_undertaking_rejects_bad_names(notebook, monkeypatch):
     assert not (notebook.parent / "X").exists()
     assert not list((notebook / "Undertakings").iterdir())
     assert not list(notebook.rglob(".claude"))
+
+
+# --- follow-ups ---
+
+
+def test_bad_name_rule(notebook):
+    for ok in ("Phase 2...", "v1..v2"):
+        assert "Created undertaking" in server.create_undertaking(ok, "d")
+    for bad in (".", "..", "  ", "a/b"):
+        assert "Invalid undertaking name" in server.create_undertaking(bad, "d")
+
+
+def test_skip_reasons(tmp_path):
+    a = tmp_path / "A"
+    (a / ".claude").mkdir(parents=True)
+    (a / ".claude" / "settings.json").write_text("{}")
+    assert eh.skip_reason(a) == "settings.json not written by GUIDE"
+    b = tmp_path / "B"
+    b.mkdir()
+    (b / ".claude").symlink_to(tmp_path)
+    assert eh.skip_reason(b) == ".claude is a symlink"
+    c = tmp_path / "C"
+    c.mkdir()
+    (c / ".claude").write_text("x")
+    assert eh.skip_reason(c) == ".claude is a file"
+    d = tmp_path / "D"
+    d.symlink_to(a)
+    assert eh.skip_reason(d) == "folder is a symlink"
+
+
+def test_tool_and_create_show_reasons(notebook, monkeypatch):
+    monkeypatch.setattr(server, "EDITOR_HOOKS", {"claude"})
+    u = notebook / "Undertakings"
+    (u / "F" / ".claude").mkdir(parents=True)
+    (u / "F" / ".claude" / "settings.json").write_text("{}")
+    (u / "G").mkdir()
+    (u / "G" / ".claude").write_text("x")
+    (u / "L").symlink_to(notebook / "Goals")
+    msg = server.install_editor_hooks()
+    assert "F: settings.json not written by GUIDE" in msg
+    assert "G: .claude is a file" in msg
+    assert "L: folder is a symlink" in msg
+    (u / "H").mkdir()
+    (u / "H" / ".claude").write_text("x")
+    assert ".claude is a file" in server.create_undertaking("H", "d")
