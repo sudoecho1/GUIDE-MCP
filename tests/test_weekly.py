@@ -239,3 +239,10 @@ def test_add_note_and_review_with_grouped_worked_on():
     assert parse_notes(t) == [("- loose", False)]
     assert parse_worked_on(t) == {"A": "a"}
     assert t.index("- loose") < t.index("## Review")
+
+
+def test_goal_heading_case_insensitive():
+    t = add_work_entry(new_weekly_note(date(2026, 12, 7)), "A", "a", goal="Fitness")
+    t = add_work_entry(t, "B", "b", goal="fitness")
+    assert t.lower().count("### fitness") == 1
+    assert "### Fitness\n- [[A]] — a\n- [[B]] — b" in t
