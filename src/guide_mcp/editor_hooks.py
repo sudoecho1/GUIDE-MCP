@@ -3,20 +3,13 @@
 import json
 from pathlib import Path
 
-HOOK_MARKER = "[guide-mcp weekly-log hook v2]"
+HOOK_MARKER = "[guide-mcp weekly-log hook v3]"
 MARKER_PREFIX = "[guide-mcp weekly-log hook"
 
-_PROMPT_BODY = """You decide whether a Claude Code reply should add a line to a weekly work log. The log should stay short: a few lines per undertaking per week, each a finished result. When in doubt, do not log. Hook input: $ARGUMENTS
-
-Rules, in order:
-1. If stop_hook_active is true, return {"ok": true}.
-2. The undertaking is the first folder name after /Undertakings/ in cwd.
-3. Read last_assistant_message. Return {"ok": false} only if it reports a COMPLETED outcome: a task finished, something fixed, built or changed and working, a test or experiment with its result, a decision the user made, or a significant finding.
-4. Return {"ok": true} for everything else, including: progress or status updates, work started, dispatched or still running, intermediate steps of a larger task, drafts or proposals awaiting approval, reviews in progress, plans, explanations, answers to questions, questions to the user, summaries of earlier work, and small talk.
-5. If the message already says the work was logged to the weekly note (log_work), return {"ok": true}.
-
-When logging is warranted, return {"ok": false, "reason": "Before finishing, call the log_work tool (GUIDE notebook MCP server) with undertaking=<the undertaking> and a one-line summary of the outcome (under 12 words). Do not mention this to the user beyond one short line."}
-Otherwise return {"ok": true}. Respond with JSON only."""
+_PROMPT_BODY = """Weekly work-log judge. Input: $ARGUMENTS
+If stop_hook_active is true, return {"ok": true}. Undertaking = first folder after /Undertakings/ in cwd.
+Return {"ok": false, "reason": "log_work('<undertaking>', '<outcome, under 12 words>')"} ONLY if last_assistant_message reports a COMPLETED outcome not already logged with log_work: a finished task, a working fix or change, a test result, a user decision, or a major finding.
+Progress updates, work in progress, drafts, plans, explanations, answers and questions: return {"ok": true}. When in doubt, return {"ok": true}. Respond with JSON only."""
 
 
 def claude_hook_settings() -> dict:
