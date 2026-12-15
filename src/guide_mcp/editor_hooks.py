@@ -42,24 +42,42 @@ def _settings_path(undertaking_dir: Path) -> Path:
 
 
 def is_ours(path: Path) -> bool:
-    """True only for a regular (non-symlink) file whose Stop prompt carries our marker."""
+    """True only for a regular (non-symlink) file that matches our settings exactly.
+
+    The Stop prompt text is normalized first (so an older version still counts), then the
+    whole structure must equal claude_hook_settings(): any extra key, hook or Stop entry means
+    the file is not ours.
+    """
     path = Path(path)
     if path.is_symlink() or not path.is_file():
         return False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        for entry in data["hooks"]["Stop"]:
-            for hook in entry["hooks"]:
-                if str(hook.get("prompt", "")).startswith(MARKER_PREFIX):
-                    return True
+        expected = claude_hook_settings()
+        current_prompt = expected["hooks"]["Stop"][0]["hooks"][0]["prompt"]
+        stop = data["hooks"]["Stop"]
+        if not isinstance(stop, list) or len(stop) != 1:
+            return False
+        inner = stop[0]["hooks"]
+        if not isinstance(inner, list) or len(inner) != 1:
+            return False
+        if not str(inner[0].get("prompt", "")).startswith(MARKER_PREFIX):
+            return False
+        inner[0]["prompt"] = current_prompt
+        return data == expected
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
-    return False
 
 
 def install_claude_hook(undertaking_dir: Path) -> str:
     """Install the hook; returns installed, updated, unchanged or skipped."""
-    path = _settings_path(undertaking_dir)
+    root = Path(undertaking_dir)
+    claude_dir = root / ".claude"
+    path = claude_dir / "settings.json"
+    if root.is_symlink() or claude_dir.is_symlink():
+        return "skipped"
+    if claude_dir.exists() and not claude_dir.is_dir():
+        return "skipped"
     text = json.dumps(claude_hook_settings(), indent=2) + "\n"
     if path.is_symlink() or path.exists():
         if not is_ours(path):
@@ -68,6 +86,6 @@ def install_claude_hook(undertaking_dir: Path) -> str:
             return "unchanged"
         path.write_text(text, encoding="utf-8")
         return "updated"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    claude_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return "installed"

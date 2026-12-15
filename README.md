@@ -76,7 +76,7 @@ This creates:
 | `GUIDE_CADENCE` | `daily` (default) or `weekly`. Unset or invalid values fall back to `daily`. |
 | `GUIDE_EDITOR_HOOKS` | Optional, weekly mode only. Comma list of editors to install a logging hook for; only `claude` is supported. Unset means off. See [Claude Code logging hook](#claude-code-logging-hook-optional). |
 
-Set both in the `env` block of the MCP server config. `initialize_notebook` writes them for you.
+Set these in the `env` block of the MCP server config. `initialize_notebook` writes them for you.
 
 ## Weekly Mode
 

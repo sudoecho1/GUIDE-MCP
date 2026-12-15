@@ -123,3 +123,118 @@ def test_initialize_no_hooks_env_otherwise(notebook):
 def test_install_editor_hooks_weekly_only():
     assert "install_editor_hooks" in registered_tools("weekly")
     assert "install_editor_hooks" not in registered_tools("daily")
+
+
+# --- review fixes ---
+
+
+def _ours_file(d):
+    eh.install_claude_hook(d)
+    return d / ".claude" / "settings.json"
+
+
+def test_ours_plus_extra_key_is_skipped(tmp_path):
+    d = tmp_path / "U"
+    d.mkdir()
+    f = _ours_file(d)
+    data = json.loads(f.read_text())
+    data["permissions"] = {"allow": ["Bash"]}
+    f.write_text(json.dumps(data))
+    before = f.read_bytes()
+    assert not eh.is_ours(f)
+    assert eh.install_claude_hook(d) == "skipped"
+    assert f.read_bytes() == before
+
+
+def test_ours_plus_second_hook_is_skipped(tmp_path):
+    d = tmp_path / "U"
+    d.mkdir()
+    f = _ours_file(d)
+    data = json.loads(f.read_text())
+    data["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "echo hi"})
+    f.write_text(json.dumps(data))
+    before = f.read_bytes()
+    assert eh.install_claude_hook(d) == "skipped"
+    data = eh.claude_hook_settings()
+    data["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "x"}]})
+    f.write_text(json.dumps(data))
+    before = f.read_bytes()
+    assert eh.install_claude_hook(d) == "skipped"
+    assert f.read_bytes() == before
+
+
+def test_symlinked_claude_dir_skipped(tmp_path):
+    d = tmp_path / "U"
+    d.mkdir()
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (d / ".claude").symlink_to(target)
+    assert eh.install_claude_hook(d) == "skipped"
+    assert list(target.iterdir()) == []
+
+
+def test_dangling_settings_symlink_skipped(tmp_path):
+    d = tmp_path / "U"
+    (d / ".claude").mkdir(parents=True)
+    (d / ".claude" / "settings.json").symlink_to(tmp_path / "missing.json")
+    assert eh.install_claude_hook(d) == "skipped"
+    assert not (tmp_path / "missing.json").exists()
+
+
+def test_claude_file_and_settings_dir_skipped(tmp_path):
+    a = tmp_path / "A"
+    a.mkdir()
+    (a / ".claude").write_text("x")
+    assert eh.install_claude_hook(a) == "skipped"
+    b = tmp_path / "B"
+    (b / ".claude" / "settings.json").mkdir(parents=True)
+    assert eh.install_claude_hook(b) == "skipped"
+
+
+def test_symlinked_undertaking_dir_skipped(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert eh.install_claude_hook(link) == "skipped"
+    assert not (real / ".claude").exists()
+
+
+def test_tool_survives_oserror(notebook, monkeypatch):
+    monkeypatch.setattr(server, "EDITOR_HOOKS", {"claude"})
+    for n in ("A", "B"):
+        (notebook / "Undertakings" / n).mkdir()
+    real = eh.install_claude_hook
+
+    def boom(d):
+        if d.name == "A":
+            raise PermissionError("denied")
+        return real(d)
+
+    monkeypatch.setattr(server.editor_hooks, "install_claude_hook", boom)
+    msg = server.install_editor_hooks()
+    assert "installed: 1" in msg and "skipped: 1" in msg
+    assert "A" in msg and "denied" in msg
+
+
+def test_initialize_message_when_mcp_json_exists(notebook):
+    (notebook / ".mcp.json").write_text("{}")
+    msg = server.initialize_notebook("claude", cadence="weekly")
+    assert "GUIDE_EDITOR_HOOKS=claude" in msg and "manually" in msg
+    assert "hook enabled" not in msg
+    assert (notebook / ".mcp.json").read_text() == "{}"
+
+
+def test_initialize_message_when_written(notebook):
+    msg = server.initialize_notebook("claude", cadence="weekly")
+    assert "hook enabled" in msg
+
+
+def test_create_undertaking_rejects_bad_names(notebook, monkeypatch):
+    monkeypatch.setattr(server, "EDITOR_HOOKS", {"claude"})
+    for bad in ("../X", "a/b", "a\\b", "..", ""):
+        msg = server.create_undertaking(bad, "d")
+        assert "Invalid undertaking name" in msg
+    assert not (notebook.parent / "X").exists()
+    assert not list((notebook / "Undertakings").iterdir())
+    assert not list(notebook.rglob(".claude"))

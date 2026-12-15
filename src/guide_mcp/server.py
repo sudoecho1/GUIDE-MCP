@@ -590,6 +590,7 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
         guide_mcp_bin = str(venv_bin / "guide-mcp")
 
     mcp_config_path = NOTEBOOK_PATH / config["mcp_path"]
+    mcp_written = not mcp_config_path.exists()
     if mcp_config_path.exists():
         existing.append(config["mcp_path"])
     else:
@@ -626,11 +627,18 @@ def initialize_notebook(editor: str = "claude", cadence: str = "daily") -> str:
             "restart the MCP server."
         )
     if editor == "claude" and cadence == "weekly":
-        msg += (
-            "\n\nClaude Code logging hook enabled (GUIDE_EDITOR_HOOKS=claude). It is installed "
-            "into each undertaking folder by create_undertaking; run install_editor_hooks to "
-            "add it to existing undertakings."
-        )
+        if mcp_written:
+            msg += (
+                "\n\nClaude Code logging hook enabled (GUIDE_EDITOR_HOOKS=claude). It is "
+                "installed into each undertaking folder by create_undertaking; run "
+                "install_editor_hooks to add it to existing undertakings."
+            )
+        else:
+            msg += (
+                "\n\nTo enable the Claude Code logging hook, add GUIDE_EDITOR_HOOKS=claude to "
+                f"the env block of the existing {config['mcp_path']} manually and restart the "
+                "server, then run install_editor_hooks."
+            )
     return msg
 
 
@@ -994,6 +1002,8 @@ def create_undertaking(
         tags: Comma-separated tags (optional)
         related: Comma-separated names of related (e.g. archived) undertakings to link (optional)
     """
+    if _bad_name(name):
+        return f"Invalid undertaking name '{name}'. Nothing written."
     readme_path = f"{GUIDE_FOLDERS['undertakings']}/{name}/{name}.md"
     goal_line = f"**Goal:** [[{goal}]]" if goal else "**Goal:** \u2014"
     related_names = [_flatten(r) for r in (related or "").split(",") if r.strip()]
@@ -1030,14 +1040,25 @@ def create_undertaking(
     if CADENCE == "weekly":
         msg += f" Logged to {_log_week_entry(name, 'started')}."
     if _hooks_enabled():
-        status = editor_hooks.install_claude_hook(
-            NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / name
-        )
+        status, reason = _install_hook_safely(NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"] / name)
         if status == "skipped":
-            msg += " Claude Code logging hook skipped (existing .claude/settings.json left alone)."
+            msg += " Claude Code logging hook skipped (existing .claude left alone)."
         else:
             msg += " Claude Code logging hook installed."
     return msg
+
+
+def _install_hook_safely(folder: Path) -> tuple[str, str]:
+    """Install the hook for one undertaking folder; never raises. Returns (status, reason)."""
+    root = (NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]).resolve()
+    try:
+        if folder.is_symlink() or folder.resolve().parent != root:
+            return "skipped", "folder is a symlink or outside Undertakings/"
+        status = editor_hooks.install_claude_hook(folder)
+    except OSError as e:
+        return "skipped", f"{e.__class__.__name__}: {e}"
+    reason = "existing settings.json not written by GUIDE (left alone)" if status == "skipped" else ""
+    return status, reason
 
 
 @_tool("weekly")
@@ -1053,13 +1074,17 @@ def install_editor_hooks() -> str:
         )
     root = NOTEBOOK_PATH / GUIDE_FOLDERS["undertakings"]
     results: dict[str, list[str]] = {"installed": [], "updated": [], "unchanged": [], "skipped": []}
+    reasons: dict[str, str] = {}
     for d in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
-        results[editor_hooks.install_claude_hook(d)].append(d.name)
+        status, reason = _install_hook_safely(d)
+        results[status].append(d.name)
+        if reason:
+            reasons[d.name] = reason
     lines = [f"{k}: {len(v)}" for k, v in results.items()]
     msg = "Claude Code logging hook: " + ", ".join(lines) + "."
     if results["skipped"]:
-        msg += "\nSkipped, existing settings.json not written by GUIDE (left alone):\n" + "\n".join(
-            f"  - {n}" for n in results["skipped"]
+        msg += "\nSkipped:\n" + "\n".join(
+            f"  - {n}: {reasons.get(n, 'left alone')}" for n in results["skipped"]
         )
     msg += "\nChats already open must be restarted to load the hook."
     return msg
@@ -1453,8 +1478,13 @@ def _goals_for_undertaking(name: str, goals: list[dict]) -> list[str]:
     return []
 
 
+def _bad_name(name: str) -> bool:
+    """True for an empty name or one that could escape its folder."""
+    return not name or "/" in name or "\\" in name or ".." in name
+
+
 def _undertaking_file(name: str) -> str | None:
-    if not name or "/" in name or "\\" in name or ".." in name:
+    if _bad_name(name):
         return None
     for base in (GUIDE_FOLDERS["undertakings"], f"{GUIDE_FOLDERS['index']}/Undertakings"):
         rel = f"{base}/{name}/{name}.md"
@@ -1579,7 +1609,7 @@ def file_note(note: str, undertaking: str, week_start: str | None = None) -> str
     full, filed = notes[hits[0]]
     if filed:
         return f"Note '{firsts[hits[0]]}' is already filed. Nothing written."
-    if not undertaking or "/" in undertaking or "\\" in undertaking or ".." in undertaking:
+    if _bad_name(undertaking):
         return f"Invalid undertaking name '{undertaking}'. Nothing written."
     target = _undertaking_file(undertaking)
     if not target:
